@@ -1,0 +1,1417 @@
+(function () {
+  "use strict";
+
+  // 保留一份「乾淨」的頁面原始碼，校正後下載新版 HTML 時使用。
+  const PRISTINE = "<!doctype html>\n" + document.documentElement.outerHTML;
+  const dataScript = document.getElementById("worksheet-data");
+  const ORIGINAL_DATA_TEXT = dataScript ? dataScript.textContent : "{}";
+  let data = {};
+  try { data = JSON.parse(ORIGINAL_DATA_TEXT || "{}"); } catch (_) { data = {}; }
+  if (window.WORKSHEET_DATA) data = window.WORKSHEET_DATA;
+
+  const $ = (id) => document.getElementById(id);
+  const app = $("app");
+  const viewport = $("viewport");
+  const stage = $("pageStage");
+  const pageImage = $("pageImage");
+  const readLayer = $("readLayer");
+  const answerLayer = $("answerLayer");
+  const canvas = $("drawingCanvas");
+  const toolPanel = $("toolPanel");
+  const toolStatus = $("toolStatus");
+  const toast = $("toast");
+  const pageInput = $("pageInput");
+  const choicePop = $("choicePop");
+  const pageScore = $("pageScore");
+  const pageCount = Number(data.pageCount || (data.pages || []).length || 1);
+  const storageKey = String(data.storageKey || "offline-interactive-worksheet");
+  const colors = ["#c51f2d", "#276ef1", "#16803c", "#202124", "#7b3f98", "#f08c00", "#f6c945", "#69b7ff", "#8ee07a"];
+  const toolNames = { v: "作答", read: "報讀", pen: "畫筆", highlighter: "螢光筆", eraser: "橡皮擦", edit: "校正" };
+  const toolIcons = { v: "V", read: "S", pen: "P", highlighter: "H", eraser: "E", edit: "✥" };
+  const GRADED_KINDS = ["text", "multiline", "fraction", "check", "circle"];
+
+  data.answers = Array.isArray(data.answers) ? data.answers : [];
+  data.reads = Array.isArray(data.reads) ? data.reads : [];
+  // 相容：kind 為 read 的項目移到 reads。
+  data.answers = data.answers.filter((a) => {
+    if (a && a.kind === "read") { data.reads.push(a); return false; }
+    return true;
+  });
+
+  const pageStates = Array.from({ length: pageCount }, () => newPageState());
+  let mode = data.defaultMode === "teacher" ? "teacher" : "student";
+  let currentPage = 0;
+  let tool = "v";
+  let toolbarPosition = "right";
+  let toolsOpen = false;
+  let hintVisible = false;
+  let zoomMode = "width";
+  const MAX_PAGE_WIDTH = 1000; // 「放大到頁寬」時頁面最寬 1000px，避免大螢幕上字太大、要一直捲動
+  let zoomFactor = 1;
+  let penColor = "#c51f2d";
+  let highlighterColor = "#f6c945";
+  let penSize = 4;
+  let highlighterSize = 18;
+  let toastTimer = null;
+  let drawSession = null;
+  let records = [];
+  let studentName = "";
+  let teacherUnlocked = !data.teacherPin;
+  let selectedZoneId = null;
+  let fontKai = false;
+  let answerScaleIndex = 1;
+  const answerScales = [0.85, 1, 1.25, 1.5];
+  const answerScaleNames = ["小", "中", "大", "特大"];
+
+  function newPageState() {
+    return { visible: {}, strokes: [], undo: [], redo: [], responses: {}, results: {}, attempts: {} };
+  }
+
+  function clone(value) { return JSON.parse(JSON.stringify(value)); }
+  function clamp(value, min, max) { return Math.min(max, Math.max(min, value)); }
+
+  function safeStorageGet(key) {
+    try { return window.localStorage.getItem(key); } catch (_) { return null; }
+  }
+  function safeStorageSet(key, value) {
+    try { window.localStorage.setItem(key, value); return true; } catch (_) { return false; }
+  }
+
+  function saveState() {
+    const payload = {
+      version: data.version || "v1",
+      pageCount,
+      pages: pageStates.map((p) => ({ visible: p.visible, strokes: p.strokes, undo: p.undo.slice(-30), redo: p.redo.slice(-30), responses: p.responses, results: p.results, attempts: p.attempts })),
+      toolbarPosition, tool: tool === "edit" ? "v" : tool, mode, penColor, highlighterColor, penSize, highlighterSize, fontKai, answerScaleIndex
+    };
+    if (!safeStorageSet(storageKey, JSON.stringify(payload))) {
+      if (!saveState.warned) {
+        saveState.warned = true;
+        showToast("瀏覽器未允許長期儲存；本次開啟期間仍會保留操作狀態。", 4200);
+      }
+    }
+  }
+
+  function loadState() {
+    const raw = safeStorageGet(storageKey);
+    if (raw) {
+      try {
+        const saved = JSON.parse(raw);
+        if (saved.pageCount === pageCount && Array.isArray(saved.pages)) {
+          saved.pages.forEach((savedPage, index) => {
+            if (!savedPage || !pageStates[index]) return;
+            const st = pageStates[index];
+            st.visible = savedPage.visible || {};
+            st.strokes = Array.isArray(savedPage.strokes) ? savedPage.strokes : [];
+            st.undo = Array.isArray(savedPage.undo) ? savedPage.undo : [];
+            st.redo = Array.isArray(savedPage.redo) ? savedPage.redo : [];
+            st.responses = savedPage.responses || {};
+            st.results = savedPage.results || {};
+            st.attempts = savedPage.attempts || {};
+          });
+          if (colors.includes(saved.penColor)) penColor = saved.penColor;
+          if (colors.includes(saved.highlighterColor)) highlighterColor = saved.highlighterColor;
+          if (Number.isFinite(saved.penSize)) penSize = saved.penSize;
+          if (Number.isFinite(saved.highlighterSize)) highlighterSize = saved.highlighterSize;
+          if (["right", "left", "top", "bottom"].includes(saved.toolbarPosition)) toolbarPosition = saved.toolbarPosition;
+          if (["v", "read", "pen", "highlighter", "eraser"].includes(saved.tool)) tool = saved.tool;
+          if (saved.mode === "student" || (saved.mode === "teacher" && !data.teacherPin)) mode = saved.mode;
+          fontKai = Boolean(saved.fontKai);
+          if (Number.isFinite(saved.answerScaleIndex)) answerScaleIndex = clamp(saved.answerScaleIndex, 0, answerScales.length - 1);
+        }
+      } catch (_) {
+        showToast("讀取本機狀態失敗，已使用空白操作狀態。", 3800);
+      }
+    }
+    try { records = JSON.parse(safeStorageGet(storageKey + ":records") || "[]"); } catch (_) { records = []; }
+    studentName = safeStorageGet(storageKey + ":name") || "";
+    const edits = safeStorageGet(storageKey + ":edits");
+    if (edits) {
+      try {
+        const e = JSON.parse(edits);
+        if (Array.isArray(e.answers)) data.answers = e.answers;
+        if (Array.isArray(e.reads)) data.reads = e.reads;
+      } catch (_) { /* 忽略損壞的校正資料 */ }
+    }
+  }
+
+  function saveEdits() {
+    safeStorageSet(storageKey + ":edits", JSON.stringify({ answers: data.answers, reads: data.reads }));
+  }
+
+  function showToast(message, duration) {
+    if (!toast) return;
+    toast.textContent = message;
+    toast.hidden = false;
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => { toast.hidden = true; }, duration || 2400);
+  }
+
+  function getPage() { return (data.pages && data.pages[currentPage]) || { width: 595, height: 842, image: "" }; }
+  function pageAnswers(page) { return data.answers.filter((a) => Number(a.page) === page); }
+  function pageReads(page) {
+    return data.reads.filter((r) => Number(r.page) === page).slice().sort((a, b) => (a.order != null && b.order != null) ? a.order - b.order : (Math.abs(a.y - b.y) > 0.01 ? a.y - b.y : a.x - b.x));
+  }
+
+  /* ---------- 版面：工具列、模式、縮放 ---------- */
+
+  function setToolbarPosition(position, remember) {
+    if (!["right", "left", "top", "bottom"].includes(position)) return;
+    toolbarPosition = position;
+    app.dataset.toolbar = position;
+    toolPanel.dataset.position = position;
+    if (remember !== false) safeStorageSet(storageKey + ":toolbar", position);
+    window.requestAnimationFrame(applyScale);
+  }
+
+  function setToolsOpen(open) {
+    toolsOpen = Boolean(open);
+    app.dataset.toolsOpen = String(toolsOpen);
+    toolPanel.setAttribute("aria-expanded", String(toolsOpen));
+    $("toolToggle").setAttribute("aria-expanded", String(toolsOpen));
+    $("toolToggle").innerHTML = toolsOpen ? '<span class="ri">✖</span>收合' : '<span class="ri">⚙️</span>設定';
+    window.requestAnimationFrame(applyScale);
+  }
+
+  function setMode(next) {
+    if (next === "teacher" && !teacherUnlocked) {
+      const pin = window.prompt("請輸入老師密碼");
+      if (pin == null) return;
+      if (String(pin) !== String(data.teacherPin)) { showToast("密碼不正確。", 2400); return; }
+      teacherUnlocked = true;
+    }
+    mode = next === "teacher" ? "teacher" : "student";
+    app.dataset.mode = mode;
+    $("modeStudent").setAttribute("aria-pressed", String(mode === "student"));
+    $("modeTeacher").setAttribute("aria-pressed", String(mode === "teacher"));
+    $("modeLabel").textContent = mode === "teacher" ? "老師講解模式" : "學生作答";
+    closeMenu();
+    if (mode === "student" && tool === "edit") tool = "v";
+    hideChoicePop();
+    setTool(tool);
+    renderAnswers();
+    renderPageScore();
+    saveState();
+  }
+
+  function setTool(nextTool) {
+    if (!toolNames[nextTool]) return;
+    if (nextTool === "edit" && mode !== "teacher") return;
+    tool = nextTool;
+    const vName = mode === "teacher" ? "點答案" : "作答";
+    toolStatus.textContent = toolIcons[tool] + " " + (tool === "v" ? vName : toolNames[tool]);
+    document.querySelectorAll(".tool-v-name").forEach((el) => { el.textContent = vName; });
+    document.querySelectorAll("[data-tool]").forEach((button) => {
+      button.classList.toggle("active", button.dataset.tool === tool);
+      button.setAttribute("aria-pressed", button.dataset.tool === tool ? "true" : "false");
+    });
+    const answerMode = $("answerMode");
+    answerMode.classList.toggle("active", tool === "v");
+    canvas.classList.toggle("drawing-active", ["pen", "highlighter", "eraser"].includes(tool));
+    answerLayer.classList.toggle("answers-interactive", tool === "v" || tool === "edit");
+    updateReadInteractivity();
+    if (tool !== "edit") selectedZoneId = null;
+    renderAnswers();
+    saveState();
+  }
+
+  function updateReadInteractivity() {
+    const tapRead = $("readOnTap") && $("readOnTap").checked;
+    readLayer.classList.toggle("read-interactive", tool === "read" || (mode === "student" && tool === "v" && tapRead));
+  }
+
+  function setZoomMode(m) {
+    if (!["fit", "width", "custom"].includes(m)) return;
+    zoomMode = m;
+    $("fitZoom").classList.toggle("active", m === "fit");
+    $("widthZoom").classList.toggle("active", m === "width");
+    applyScale();
+  }
+
+  function changeZoom(direction) {
+    const fitScale = calculateScale("fit");
+    const currentScale = calculateScale(zoomMode);
+    zoomFactor = clamp((currentScale / fitScale) * (direction > 0 ? 1.15 : 1 / 1.15), 0.2, 5);
+    zoomMode = "custom";
+    $("fitZoom").classList.remove("active");
+    $("widthZoom").classList.remove("active");
+    applyScale();
+  }
+
+  function calculateScale(m) {
+    const page = getPage();
+    const availableWidth = Math.max(220, viewport.clientWidth - 32);
+    const availableHeight = Math.max(220, viewport.clientHeight - 32);
+    const fit = Math.min(availableWidth / page.width, availableHeight / page.height);
+    if (m === "width") return Math.min(availableWidth, MAX_PAGE_WIDTH) / page.width;
+    if (m === "custom") return fit * zoomFactor;
+    return fit;
+  }
+
+  function applyScale() {
+    const page = getPage();
+    const scale = calculateScale(zoomMode);
+    const width = Math.max(1, Math.round(page.width * scale));
+    const height = Math.max(1, Math.round(page.height * scale));
+    stage.style.setProperty("--page-w", width + "px");
+    stage.style.setProperty("--page-h", height + "px");
+    stage.style.width = width + "px";
+    stage.style.height = height + "px";
+    $("zoomLabel").textContent = Math.round(scale * 100) + "%";
+    resizeCanvas();
+  }
+
+  function resizeCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.round(rect.width * ratio));
+    canvas.height = Math.max(1, Math.round(rect.height * ratio));
+    renderStrokes();
+  }
+
+  function placeZone(el, item) {
+    el.style.left = clamp(Number(item.x) || 0, 0, 1) * 100 + "%";
+    el.style.top = clamp(Number(item.y) || 0, 0, 1) * 100 + "%";
+    el.style.width = clamp(Number(item.w) || 0.05, 0.001, 1) * 100 + "%";
+    el.style.height = clamp(Number(item.h) || 0.04, 0.001, 1) * 100 + "%";
+    const zh = item.kind === "multiline" ? Math.min(Number(item.h) || 0.04, 0.035) : (Number(item.h) || 0.04);
+    el.style.setProperty("--zone-font", "clamp(11px, calc(var(--page-h) * " + zh.toFixed(4) + " * 0.62), 44px)");
+  }
+
+  /* ---------- 報讀 ---------- */
+
+  const synth = window.speechSynthesis || null;
+  let voice = null;
+  let voiceName = safeStorageGet("pdfiw-voice") || "";
+  let speakToken = 0;
+  const voiceStyles = {
+    normal: { rate: 1, pitch: 1 },
+    gentle: { rate: 0.82, pitch: 0.95 },
+    lively: { rate: 1.08, pitch: 1.25 },
+    clear: { rate: 0.75, pitch: 1, pause: true }
+  };
+
+  function pickVoice() {
+    if (!synth) return;
+    const vs = synth.getVoices();
+    if (voiceName) { const v = vs.find((x) => x.name === voiceName); if (v) { voice = v; return; } }
+    voice = vs.find((v) => /zh[-_]TW/i.test(v.lang)) || vs.find((v) => /zh[-_](HK|Hant)/i.test(v.lang)) || vs.find((v) => /^zh/i.test(v.lang)) || null;
+  }
+
+  function fillVoices() {
+    if (!synth) return;
+    const sel = $("voiceSel");
+    const vs = synth.getVoices().filter((v) => /^zh|cmn|yue/i.test(v.lang));
+    if (!vs.length) return;
+    sel.innerHTML = "";
+    const auto = document.createElement("option"); auto.value = ""; auto.textContent = "自動（中文）"; sel.appendChild(auto);
+    vs.forEach((v) => { const o = document.createElement("option"); o.value = v.name; o.textContent = v.name + "（" + v.lang + "）"; sel.appendChild(o); });
+    sel.value = vs.some((v) => v.name === voiceName) ? voiceName : "";
+    pickVoice();
+  }
+
+  function cleanForSpeech(text) {
+    return String(text || "")
+      .replace(/[（(]\s*[　 ]*\s*[）)]/g, "，空格，")
+      .replace(/_{2,}|＿{1,}|□+|〔\s*〕/g, "，空格，")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function splitChunks(text, pauseMode) {
+    const cleaned = cleanForSpeech(text);
+    const parts = cleaned.split(pauseMode ? /(?<=[，,、。！？!?；;：:])/ : /(?<=[。！？!?；;\n])/).map((s) => s.trim()).filter(Boolean);
+    const out = [];
+    parts.forEach((p) => { while (p.length > 120) { out.push(p.slice(0, 120)); p = p.slice(120); } if (p) out.push(p); });
+    return out.length ? out : [cleaned];
+  }
+
+  function stopSpeaking() {
+    speakToken += 1;
+    if (synth) synth.cancel();
+    document.querySelectorAll(".read-zone.reading").forEach((el) => el.classList.remove("reading"));
+    $("stopRead").hidden = true;
+    $("readPage").hidden = false;
+  }
+
+  function speak(text, opts) {
+    opts = opts || {};
+    if (!synth) { showToast("這個瀏覽器不支援語音報讀，建議使用 Chrome 或 Edge。", 3600); if (opts.onDone) opts.onDone(); return; }
+    if (!opts.keep) stopSpeaking();
+    const token = speakToken;
+    const style = voiceStyles[$("voiceStyle").value] || voiceStyles.normal;
+    const baseRate = Number($("rateInput").value) || 0.9;
+    const chunks = splitChunks(text, style.pause);
+    $("stopRead").hidden = false;
+    $("readPage").hidden = true;
+    let i = 0;
+    const next = () => {
+      if (token !== speakToken) return;
+      if (i >= chunks.length) { if (opts.onDone) opts.onDone(); else stopSpeaking(); return; }
+      const u = new SpeechSynthesisUtterance(chunks[i]);
+      i += 1;
+      u.lang = "zh-TW";
+      if (voice) u.voice = voice;
+      u.rate = clamp(baseRate * style.rate, 0.3, 2);
+      u.pitch = style.pitch;
+      u.onend = () => window.setTimeout(next, style.pause ? 350 : 60);
+      u.onerror = () => window.setTimeout(next, 60);
+      synth.speak(u);
+    };
+    next();
+  }
+
+  function readZone(read, el) {
+    stopSpeaking();
+    if (el) el.classList.add("reading");
+    speak(read.text, { keep: true, onDone: () => { if (el) el.classList.remove("reading"); stopSpeaking(); } });
+  }
+
+  function readWholePage() {
+    const reads = pageReads(currentPage);
+    if (!reads.length) { showToast("這一頁沒有可朗讀的文字。老師可在答案設定加入 reads。", 3600); return; }
+    stopSpeaking();
+    const token = speakToken;
+    let i = 0;
+    const step = () => {
+      if (token !== speakToken) return;
+      document.querySelectorAll(".read-zone.reading").forEach((el) => el.classList.remove("reading"));
+      if (i >= reads.length) { stopSpeaking(); return; }
+      const r = reads[i];
+      i += 1;
+      const el = readLayer.querySelector('[data-read-id="' + cssEscape(r.id) + '"]');
+      if (el) { el.classList.add("reading"); el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" }); }
+      speak(r.text, { keep: true, onDone: () => window.setTimeout(step, 250) });
+    };
+    step();
+  }
+
+  function cssEscape(s) { return String(s).replace(/["\\]/g, "\\$&"); }
+
+  function renderReads() {
+    readLayer.innerHTML = "";
+    pageReads(currentPage).forEach((r) => {
+      const z = document.createElement("button");
+      z.type = "button";
+      z.className = "read-zone";
+      z.dataset.readId = String(r.id);
+      z.setAttribute("aria-label", "朗讀：" + String(r.text || "").slice(0, 40));
+      z.tabIndex = -1;
+      placeZone(z, r);
+      z.addEventListener("click", () => readZone(r, z));
+      readLayer.appendChild(z);
+    });
+  }
+
+  /* ---------- 學生作答與批改 ---------- */
+
+  function normalize(value) {
+    let s = String(value == null ? "" : value);
+    try { s = s.normalize("NFKC"); } catch (_) { /* 舊瀏覽器 */ }
+    s = s.replace(/\s+/g, "").toLowerCase();
+    s = s.replace(/[oO〇◯Ｏ○]/g, "○").replace(/[xX×✕✗╳Ｘ]/g, "✕").replace(/[✓✔ˇ√]/g, "✓");
+    s = s.replace(/[。．.，,、]$/g, "");
+    return s;
+  }
+
+  function acceptedValues(a) {
+    const list = [a.answer].concat(Array.isArray(a.accept) ? a.accept : []);
+    return list.filter((v) => v != null && v !== "").map(normalize);
+  }
+
+  function isStudentZone(a) {
+    if (a.student === false) return false;
+    return ["text", "multiline", "fraction", "check", "circle", "option"].includes(a.kind || "text");
+  }
+
+  function isOpen(a) {
+    return (a.kind === "multiline" && a.grade !== "exact") || a.grade === "open";
+  }
+
+  function gradingItems(page) {
+    const items = [];
+    const groups = {};
+    pageAnswers(page).forEach((a) => {
+      if (!isStudentZone(a)) return;
+      if (a.kind === "option") {
+        const g = String(a.group || a.id);
+        if (!groups[g]) { groups[g] = { type: "group", id: "group:" + g, group: g, options: [], label: a.groupLabel || g }; items.push(groups[g]); }
+        groups[g].options.push(a);
+      } else {
+        items.push({ type: "single", id: a.id, answer: a, label: a.label || "" });
+      }
+    });
+    return items;
+  }
+
+  function gradeItem(item, state) {
+    if (item.type === "group") {
+      const picked = item.options.filter((o) => state.responses[o.id]).map((o) => o.id).sort();
+      const correct = item.options.filter((o) => o.correct).map((o) => o.id).sort();
+      if (!picked.length) return "empty";
+      return picked.join("|") === correct.join("|") ? "ok" : "bad";
+    }
+    const a = item.answer;
+    const r = state.responses[a.id];
+    const kind = a.kind || "text";
+    if (kind === "check" || kind === "circle") return r ? "ok" : "empty";
+    if (kind === "fraction") {
+      if (!r || (!r.n && !r.d)) return "empty";
+      const okN = normalize(r.n) === normalize(a.numerator);
+      const okD = normalize(r.d) === normalize(a.denominator);
+      const alt = (Array.isArray(a.accept) ? a.accept : []).map(normalize).includes(normalize((r.n || "") + "/" + (r.d || "")));
+      return (okN && okD) || alt ? "ok" : "bad";
+    }
+    if (r == null || String(r).trim() === "") return "empty";
+    if (isOpen(a)) return "open";
+    return acceptedValues(a).includes(normalize(r)) ? "ok" : "bad";
+  }
+
+  function correctText(a) {
+    if (a.kind === "fraction") return a.numerator + "/" + a.denominator;
+    if (a.kind === "check") return "✓";
+    if (a.kind === "circle") return "○";
+    return String(a.answer == null ? "" : a.answer);
+  }
+
+  function responseText(item, state) {
+    if (item.type === "group") return item.options.filter((o) => state.responses[o.id]).map((o) => o.text || o.value || o.id).join("、") || "（未作答）";
+    const r = state.responses[item.answer.id];
+    if (r == null || r === "") return "（未作答）";
+    if (typeof r === "object") return (r.n || "") + "/" + (r.d || "");
+    if (r === true) return "✓";
+    return String(r);
+  }
+
+  function checkPage() {
+    stopSpeaking();
+    hideChoicePop();
+    const state = pageStates[currentPage];
+    const items = gradingItems(currentPage);
+    if (!items.length) { showToast("這一頁沒有可以對答案的題目，可以用畫筆作答。", 3200); return; }
+    let ok = 0, bad = 0, open = 0, empty = 0;
+    const wrongList = [];
+    items.forEach((item) => {
+      const res = gradeItem(item, state);
+      state.results[item.id] = res;
+      if (res === "bad" || res === "empty") state.attempts[item.id] = (state.attempts[item.id] || 0) + 1;
+      if (res === "ok") ok += 1;
+      else if (res === "open") open += 1;
+      else if (res === "empty") { empty += 1; wrongList.push((item.label || "第 " + (items.indexOf(item) + 1) + " 格") + "：未作答"); }
+      else { bad += 1; wrongList.push((item.label || "第 " + (items.indexOf(item) + 1) + " 格") + "：" + responseText(item, state)); }
+    });
+    const closed = items.length - open;
+    records.push({ time: new Date().toLocaleString("zh-TW", { hour12: false }), page: currentPage + 1, ok, total: closed, open, empty, wrong: wrongList });
+    safeStorageSet(storageKey + ":records", JSON.stringify(records));
+    renderAnswers();
+    renderPageScore();
+    saveState();
+    if (bad + empty === 0) speak(closed ? "太棒了，全部答對！" : "寫好了，請老師看看你的答案。");
+    else speak("答對 " + ok + " 題。橘色的地方再想一想。");
+    pageScore.scrollIntoView({ block: "nearest" });
+  }
+
+  function renderPageScore() {
+    const state = pageStates[currentPage];
+    const items = gradingItems(currentPage);
+    const checked = items.filter((i) => state.results[i.id]);
+    if (mode !== "student" || !checked.length) { pageScore.hidden = true; return; }
+    const ok = checked.filter((i) => state.results[i.id] === "ok").length;
+    const open = checked.filter((i) => state.results[i.id] === "open").length;
+    const closed = items.length - open;
+    const need = checked.filter((i) => ["bad", "empty"].includes(state.results[i.id])).length;
+    pageScore.hidden = false;
+    pageScore.classList.toggle("need-retry", need > 0);
+    let text;
+    if (need > 0) text = "答對 " + ok + " 題，還有 " + need + " 題再想想。橘色的地方改好，再按「✔ 對答案」。";
+    else if (closed) text = "🎉 太棒了！這一頁全部答對（" + ok + "／" + closed + "）。" + (currentPage < pageCount - 1 ? "按「下一頁 ▶」繼續。" : "整份都寫完了！");
+    else text = "寫好了！請老師看看你的答案。";
+    if (open && need === 0) text += "　★ 寫想法的題目，請老師批閱。";
+    pageScore.textContent = text;
+  }
+
+  function retryPage() {
+    if (!window.confirm("要清除本頁的作答，重新作答嗎？（筆跡不會清除）")) return;
+    const st = pageStates[currentPage];
+    st.responses = {}; st.results = {}; st.attempts = {};
+    renderAnswers(); renderPageScore(); saveState();
+  }
+
+  function setResponse(a, value) {
+    const st = pageStates[currentPage];
+    st.responses[a.id] = value;
+    // 改答案後，清掉這一格的批改結果。
+    const itemId = a.kind === "option" ? "group:" + String(a.group || a.id) : a.id;
+    delete st.results[itemId];
+    saveState();
+  }
+
+  function resultFor(a) {
+    const st = pageStates[currentPage];
+    const itemId = a.kind === "option" ? "group:" + String(a.group || a.id) : a.id;
+    return { res: st.results[itemId], attempts: st.attempts[itemId] || 0 };
+  }
+
+  function decorateResult(zone, a) {
+    const { res, attempts } = resultFor(a);
+    if (!res) return;
+    if (a.kind === "option") {
+      // 選項只在被選的那一格標示結果；答錯兩次後標出正確選項。
+      const picked = pageStates[currentPage].responses[a.id];
+      if (picked) zone.classList.add(res === "ok" ? "result-ok" : "result-bad");
+      if (picked) addBadge(zone, res === "ok" ? "✓" : "再想想");
+      if (res === "bad" && attempts >= 2 && a.correct && !picked) { zone.classList.add("result-ok"); addBadge(zone, "✓"); const m = document.createElement("span"); m.className = "option-mark"; m.style.borderStyle = "dashed"; zone.appendChild(m); }
+      return;
+    }
+    if (res === "ok") { zone.classList.add("result-ok"); addBadge(zone, "✓"); }
+    else if (res === "open") { zone.classList.add("result-open"); addBadge(zone, "★"); addRef(zone, "參考答案：" + correctText(a)); }
+    else if (res === "bad" || res === "empty") {
+      zone.classList.add("result-bad"); addBadge(zone, res === "empty" ? "還沒寫" : "再想想");
+      if (attempts >= 2 && !(a.kind === "check" || a.kind === "circle")) addRef(zone, "正確答案：" + correctText(a));
+    }
+  }
+
+  function addBadge(zone, text) { const b = document.createElement("span"); b.className = "result-badge" + (text.length > 1 ? " wide" : ""); b.textContent = text; zone.appendChild(b); }
+  function addRef(zone, text) { const r = document.createElement("span"); r.className = "ref-answer"; r.textContent = text; zone.appendChild(r); }
+
+  function renderStudentZone(zone, a) {
+    const st = pageStates[currentPage];
+    const kind = a.kind || "text";
+    const label = a.label || "作答格";
+    zone.classList.add("student-zone");
+    if (kind === "option") {
+      zone.classList.add("option-zone");
+      const picked = Boolean(st.responses[a.id]);
+      zone.classList.toggle("picked", picked);
+      zone.setAttribute("aria-pressed", String(picked));
+      zone.setAttribute("aria-label", (a.text ? "選項 " + a.text : label));
+      if (picked) { const m = document.createElement("span"); m.className = "option-mark"; zone.appendChild(m); }
+      zone.addEventListener("click", () => pickOption(a));
+      return;
+    }
+    if (kind === "check" || kind === "circle") {
+      const picked = Boolean(st.responses[a.id]);
+      zone.classList.add("option-zone");
+      zone.setAttribute("aria-pressed", String(picked));
+      zone.setAttribute("aria-label", label);
+      if (picked) { const m = document.createElement("span"); if (kind === "check") { m.textContent = "✓"; m.style.color = "var(--student)"; m.style.fontSize = "1.3em"; } else { m.className = "option-mark"; } zone.appendChild(m); }
+      zone.addEventListener("click", () => { setResponse(a, !picked); renderAnswers(); });
+      return;
+    }
+    if (Array.isArray(a.choices) && a.choices.length) {
+      const btn = document.createElement("span");
+      const val = st.responses[a.id];
+      btn.className = "student-choice" + (val ? "" : " empty");
+      btn.textContent = val || "";
+      btn.setAttribute("role", "button");
+      btn.tabIndex = 0;
+      btn.setAttribute("aria-label", label + (val ? "，已選 " + val : "，請選擇"));
+      zone.appendChild(btn);
+      const open = (ev) => { ev.stopPropagation(); showChoicePop(a, btn); };
+      zone.addEventListener("click", open);
+      btn.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(ev); } });
+      return;
+    }
+    if (kind === "fraction") {
+      const wrap = document.createElement("span");
+      wrap.className = "student-frac";
+      const val = st.responses[a.id] || {};
+      ["n", "d"].forEach((part) => {
+        const inp = document.createElement("input");
+        inp.className = "student-input";
+        inp.value = val[part] || "";
+        inp.inputMode = "numeric";
+        inp.setAttribute("aria-label", label + (part === "n" ? " 分子" : " 分母"));
+        inp.addEventListener("input", () => { const cur = Object.assign({}, st.responses[a.id] || {}); cur[part] = inp.value; setResponse(a, cur); clearZoneResult(zone); });
+        wrap.appendChild(inp);
+      });
+      zone.appendChild(wrap);
+      return;
+    }
+    const inp = document.createElement(kind === "multiline" ? "textarea" : "input");
+    inp.className = "student-input";
+    inp.value = st.responses[a.id] || "";
+    inp.setAttribute("aria-label", label);
+    inp.autocomplete = "off";
+    inp.spellcheck = false;
+    if (a.inputmode) inp.inputMode = a.inputmode;
+    else if (/^[\d.\-+/]+$/.test(String(a.answer || ""))) inp.inputMode = "decimal";
+    inp.addEventListener("input", () => { setResponse(a, inp.value); clearZoneResult(zone); });
+    zone.appendChild(inp);
+  }
+
+  function clearZoneResult(zone) {
+    zone.classList.remove("result-ok", "result-bad", "result-open");
+    zone.querySelectorAll(".result-badge, .ref-answer").forEach((el) => el.remove());
+  }
+
+  function pickOption(a) {
+    const st = pageStates[currentPage];
+    const g = String(a.group || a.id);
+    const groupOpts = pageAnswers(currentPage).filter((o) => o.kind === "option" && String(o.group || o.id) === g);
+    const multi = groupOpts.some((o) => o.multi);
+    const was = Boolean(st.responses[a.id]);
+    if (!multi) groupOpts.forEach((o) => { delete st.responses[o.id]; });
+    if (!was || multi) st.responses[a.id] = !was;
+    if (!st.responses[a.id]) delete st.responses[a.id];
+    delete st.results["group:" + g];
+    saveState();
+    renderAnswers();
+    if (a.text && $("readOnTap").checked && st.responses[a.id]) speak(a.text);
+  }
+
+  function showChoicePop(a, anchor) {
+    choicePop.innerHTML = "";
+    const st = pageStates[currentPage];
+    a.choices.forEach((c) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = c;
+      b.setAttribute("role", "option");
+      b.addEventListener("click", () => { setResponse(a, c); hideChoicePop(); renderAnswers(); if ($("readOnTap").checked) speak(c); });
+      choicePop.appendChild(b);
+    });
+    const say = document.createElement("button");
+    say.type = "button"; say.className = "speak-chip"; say.textContent = "🔊 唸選項";
+    say.addEventListener("click", () => speak(a.choices.join("，")));
+    choicePop.appendChild(say);
+    if (st.responses[a.id]) {
+      const clr = document.createElement("button");
+      clr.type = "button"; clr.className = "speak-chip"; clr.textContent = "清除";
+      clr.addEventListener("click", () => { setResponse(a, ""); hideChoicePop(); renderAnswers(); });
+      choicePop.appendChild(clr);
+    }
+    choicePop.hidden = false;
+    const r = anchor.getBoundingClientRect();
+    const pw = choicePop.offsetWidth, ph = choicePop.offsetHeight;
+    let left = clamp(r.left, 8, window.innerWidth - pw - 8);
+    let top = r.bottom + 6;
+    if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 6);
+    choicePop.style.left = left + "px";
+    choicePop.style.top = top + "px";
+    const first = choicePop.querySelector("button");
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  function hideChoicePop() { choicePop.hidden = true; }
+
+  /* ---------- 老師講解：點答案 ---------- */
+
+  function renderAnswerContent(zone, answer, visible) {
+    if (!visible) return;
+    if (answer.kind === "note") { zone.textContent = "ⓘ"; return; }
+    if (answer.kind === "fraction") {
+      const fraction = document.createElement("span");
+      fraction.className = "fraction";
+      const numerator = document.createElement("span"); numerator.className = "numerator"; numerator.textContent = answer.numerator || "";
+      const denominator = document.createElement("span"); denominator.className = "denominator"; denominator.textContent = answer.denominator || "";
+      fraction.append(numerator, denominator);
+      zone.appendChild(fraction);
+      return;
+    }
+    if (answer.kind === "circle" || answer.kind === "option") {
+      const circle = document.createElement("span"); circle.className = "circle-mark"; zone.appendChild(circle); return;
+    }
+    if (answer.kind === "line") {
+      const ns = "http" + "://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
+      svg.classList.add("line-mark");
+      svg.setAttribute("viewBox", "0 0 100 100");
+      svg.setAttribute("preserveAspectRatio", "none");
+      const line = document.createElementNS(ns, "line");
+      const ax = Number(answer.x) || 0, ay = Number(answer.y) || 0, aw = Number(answer.w) || 1, ah = Number(answer.h) || 1;
+      line.setAttribute("x1", answer.x1 == null ? "0" : String(((Number(answer.x1) - ax) / aw) * 100));
+      line.setAttribute("y1", answer.y1 == null ? "0" : String(((Number(answer.y1) - ay) / ah) * 100));
+      line.setAttribute("x2", String(answer.x2 == null ? 100 : ((Number(answer.x2) - ax) / aw) * 100));
+      line.setAttribute("y2", String(answer.y2 == null ? 100 : ((Number(answer.y2) - ay) / ah) * 100));
+      line.setAttribute("stroke-width", String(answer.strokeWidth || 4));
+      svg.appendChild(line);
+      zone.appendChild(svg);
+      return;
+    }
+    const text = document.createElement("span");
+    text.textContent = String(answer.answer == null ? "" : answer.answer);
+    if (answer.kind === "check") text.className = "check-mark";
+    if (answer.kind === "multiline") { text.style.whiteSpace = "pre-wrap"; text.style.textAlign = "left"; }
+    zone.appendChild(text);
+  }
+
+  function toggleAnswer(answer) {
+    const state = pageStates[currentPage];
+    state.visible[answer.id] = !state.visible[answer.id];
+    renderAnswers();
+    saveState();
+    if (answer.kind === "note" && state.visible[answer.id]) showToast(answer.note || "這一處需要教師確認。", 6000);
+  }
+
+  function setAllAnswers(visible) {
+    const state = pageStates[currentPage];
+    pageAnswers(currentPage).forEach((answer) => { state.visible[answer.id] = visible; });
+    renderAnswers();
+    saveState();
+  }
+
+  function renderAnswers() {
+    const active = document.activeElement;
+    const focusId = active && active.closest && active.closest(".answer-zone") ? active.closest(".answer-zone").dataset.answerId : null;
+    answerLayer.innerHTML = "";
+    answerLayer.classList.toggle("editing", tool === "edit");
+    if (tool === "edit") { renderEditZones(); return; }
+    const state = pageStates[currentPage];
+    pageAnswers(currentPage).forEach((answer) => {
+      const zone = document.createElement(mode === "student" ? "div" : "button");
+      if (mode === "teacher") zone.type = "button";
+      zone.className = "answer-zone";
+      zone.dataset.answerId = String(answer.id);
+      placeZone(zone, answer);
+      if (mode === "student") {
+        if (!isStudentZone(answer)) return;
+        renderStudentZone(zone, answer);
+        decorateResult(zone, answer);
+      } else {
+        if (answer.kind === "option" && !answer.correct) return;
+        const visible = Boolean(state.visible[answer.id]);
+        zone.classList.add(visible ? "answer-visible" : "answer-hidden");
+        if (answer.kind === "note") zone.classList.add("note-zone");
+        zone.dataset.visible = String(visible);
+        zone.setAttribute("aria-label", answer.label || "答案位置");
+        zone.setAttribute("aria-pressed", String(visible));
+        if (hintVisible) zone.classList.add("hint-visible");
+        renderAnswerContent(zone, answer, visible);
+        zone.addEventListener("click", () => toggleAnswer(answer));
+      }
+      answerLayer.appendChild(zone);
+    });
+    if (focusId) {
+      const z = answerLayer.querySelector('[data-answer-id="' + cssEscape(focusId) + '"] input, [data-answer-id="' + cssEscape(focusId) + '"] textarea');
+      if (z) z.focus({ preventScroll: true });
+    }
+  }
+
+  /* ---------- 老師：答案位置校正 ---------- */
+
+  function editLabel(item, isRead) {
+    if (isRead) return "讀：" + String(item.text || "").slice(0, 10);
+    if (item.kind === "option") return (item.correct ? "✓選項 " : "選項 ") + (item.group || "");
+    if (item.kind === "fraction") return item.numerator + "/" + item.denominator;
+    if (item.kind === "note") return "說明";
+    return String(item.answer == null ? item.kind : item.answer).slice(0, 12);
+  }
+
+  function renderEditZones() {
+    // 朗讀區先畫、答案框後畫，答案框在上層比較好拖曳。
+    const items = pageReads(currentPage).map((r) => ({ item: r, isRead: true })).concat(pageAnswers(currentPage).map((a) => ({ item: a, isRead: false })));
+    items.forEach(({ item, isRead }) => {
+      const zone = document.createElement("div");
+      zone.className = "answer-zone" + (isRead ? " read-zone-edit" : "") + (selectedZoneId === item.id ? " selected" : "");
+      zone.dataset.answerId = String(item.id);
+      placeZone(zone, item);
+      const tag = document.createElement("span"); tag.className = "zone-tag"; tag.textContent = editLabel(item, isRead); zone.appendChild(tag);
+      const handle = document.createElement("span"); handle.className = "resize-handle"; zone.appendChild(handle);
+      zone.addEventListener("pointerdown", (ev) => beginZoneDrag(ev, item, zone, ev.target === handle));
+      zone.addEventListener("dblclick", () => editZoneValue(item, isRead));
+      answerLayer.appendChild(zone);
+    });
+  }
+
+  function beginZoneDrag(ev, item, zone, resizing) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    selectedZoneId = item.id;
+    answerLayer.querySelectorAll(".selected").forEach((el) => el.classList.remove("selected"));
+    zone.classList.add("selected");
+    const rect = stage.getBoundingClientRect();
+    const start = { x: ev.clientX, y: ev.clientY, ix: item.x, iy: item.y, iw: item.w, ih: item.h };
+    // 連線題：記住端點在框內的相對位置，移動或縮放時一起調整。
+    const rel = item.kind === "line" ? {
+      a: [((item.x1 != null ? item.x1 : item.x) - item.x) / item.w, ((item.y1 != null ? item.y1 : item.y) - item.y) / item.h],
+      b: [((item.x2 != null ? item.x2 : item.x + item.w) - item.x) / item.w, ((item.y2 != null ? item.y2 : item.y + item.h) - item.y) / item.h]
+    } : null;
+    zone.setPointerCapture(ev.pointerId);
+    const move = (e) => {
+      const dx = (e.clientX - start.x) / rect.width;
+      const dy = (e.clientY - start.y) / rect.height;
+      if (resizing) {
+        item.w = round4(clamp(start.iw + dx, 0.005, 1 - item.x));
+        item.h = round4(clamp(start.ih + dy, 0.005, 1 - item.y));
+      } else {
+        item.x = round4(clamp(start.ix + dx, 0, 1 - item.w));
+        item.y = round4(clamp(start.iy + dy, 0, 1 - item.h));
+      }
+      if (rel) {
+        item.x1 = round4(item.x + rel.a[0] * item.w); item.y1 = round4(item.y + rel.a[1] * item.h);
+        item.x2 = round4(item.x + rel.b[0] * item.w); item.y2 = round4(item.y + rel.b[1] * item.h);
+      }
+      placeZone(zone, item);
+    };
+    const up = () => {
+      zone.removeEventListener("pointermove", move);
+      zone.removeEventListener("pointerup", up);
+      zone.removeEventListener("pointercancel", up);
+      saveEdits();
+    };
+    zone.addEventListener("pointermove", move);
+    zone.addEventListener("pointerup", up);
+    zone.addEventListener("pointercancel", up);
+  }
+
+  function round4(v) { return Math.round(v * 10000) / 10000; }
+
+  function editZoneValue(item, isRead) {
+    if (isRead) {
+      const t = window.prompt("朗讀文字", item.text || "");
+      if (t != null) item.text = t;
+    } else if (item.kind === "option") {
+      const t = window.prompt("這個選項是正確答案嗎？輸入 1 為正確、0 為錯誤", item.correct ? "1" : "0");
+      if (t != null) item.correct = t.trim() === "1";
+    } else if (item.kind === "fraction") {
+      const t = window.prompt("分數答案（例如 3/4）", item.numerator + "/" + item.denominator);
+      if (t != null && t.includes("/")) { const [n, d] = t.split("/"); item.numerator = n.trim(); item.denominator = d.trim(); }
+    } else if (item.kind === "note") {
+      const t = window.prompt("說明文字", item.note || "");
+      if (t != null) item.note = t;
+    } else if (item.kind !== "line") {
+      const t = window.prompt("答案（可接受的其他寫法用 | 分隔，例如 24|二十四）", [item.answer].concat(item.accept || []).filter((v) => v != null).join("|"));
+      if (t != null) { const parts = t.split("|").map((s) => s.trim()).filter(Boolean); item.answer = parts[0] || ""; item.accept = parts.slice(1); }
+    }
+    saveEdits();
+    renderAnswers();
+  }
+
+  function addZone() {
+    if (mode !== "teacher") return;
+    const kind = window.prompt("新增哪一種框？\n1 填空答案　2 選項（點選）　3 朗讀區", "1");
+    if (kind == null) return;
+    const id = "p" + (currentPage + 1) + "-new-" + Date.now().toString(36);
+    if (kind.trim() === "3") {
+      const t = window.prompt("朗讀文字", "");
+      if (t == null) return;
+      data.reads.push({ id, page: currentPage, x: 0.1, y: 0.45, w: 0.8, h: 0.05, text: t });
+    } else if (kind.trim() === "2") {
+      const g = window.prompt("題號（同一題的選項要用同一個題號）", "q1");
+      if (g == null) return;
+      const c = window.prompt("這個選項是正確答案嗎？1 正確、0 錯誤", "0");
+      data.answers.push({ id, page: currentPage, kind: "option", group: g, correct: String(c).trim() === "1", x: 0.45, y: 0.45, w: 0.05, h: 0.035, label: g + " 選項" });
+    } else {
+      const t = window.prompt("答案（可接受的其他寫法用 | 分隔）", "");
+      if (t == null) return;
+      const parts = t.split("|").map((s) => s.trim()).filter(Boolean);
+      data.answers.push({ id, page: currentPage, kind: "text", x: 0.42, y: 0.45, w: 0.12, h: 0.04, answer: parts[0] || "", accept: parts.slice(1), label: "新增答案" });
+    }
+    selectedZoneId = id;
+    saveEdits();
+    setTool("edit");
+    showToast("新框出現在頁面中央，請拖曳到正確位置。", 3200);
+  }
+
+  function deleteSelectedZone() {
+    if (!selectedZoneId) return;
+    const before = data.answers.length + data.reads.length;
+    data.answers = data.answers.filter((a) => a.id !== selectedZoneId);
+    data.reads = data.reads.filter((r) => r.id !== selectedZoneId);
+    if (data.answers.length + data.reads.length !== before) { selectedZoneId = null; saveEdits(); renderAnswers(); showToast("已刪除這個框。", 2000); }
+  }
+
+  function manifestJson() {
+    return JSON.stringify({ title: data.title, version: data.version, source: data.source, sourceUrl: data.sourceUrl, pages: pageCount, sections: data.sections || [], answers: data.answers, reads: data.reads }, null, 2);
+  }
+
+  function copyText(text, okMsg) {
+    const done = () => showToast(okMsg || "已複製。", 2400);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+    } else fallbackCopy(text, done);
+  }
+  function fallbackCopy(text, done) {
+    const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); done(); } catch (_) { showToast("無法自動複製，請手動選取。", 3000); }
+    ta.remove();
+  }
+
+  function saveNewHtml() {
+    const newData = Object.assign({}, data, { answers: data.answers, reads: data.reads });
+    const json = JSON.stringify(newData).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+    const idx = PRISTINE.indexOf(ORIGINAL_DATA_TEXT);
+    if (idx < 0) { showToast("無法產生新版檔案，請改用「複製 JSON」。", 3600); return; }
+    const html = PRISTINE.slice(0, idx) + json + PRISTINE.slice(idx + ORIGINAL_DATA_TEXT.length);
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    let name = "";
+    try { name = decodeURIComponent((location.pathname.split("/").pop() || "").replace(/\.html?$/i, "")); } catch (_) { name = ""; }
+    const fileName = (name || data.title || "互動學習單").replace(/_校正版$/, "") + "_校正版.html";
+    downloadBlob(blob, fileName, "已存好校正後的新版 HTML。");
+  }
+
+  function downloadBlob(blob, fileName, okMsg) {
+    // 本機開啟（file://）時瀏覽器常忽略下載檔名，Chrome／Edge 改用「另存新檔」視窗。
+    if (location.protocol === "file:" && window.showSaveFilePicker) {
+      window.showSaveFilePicker({ suggestedName: fileName, types: [{ description: "網頁", accept: { "text/html": [".html"] } }] })
+        .then((handle) => handle.createWritable())
+        .then((w) => w.write(blob).then(() => w.close()))
+        .then(() => showToast(okMsg, 3200))
+        .catch((err) => { if (!err || err.name !== "AbortError") anchorDownload(blob, fileName, okMsg); });
+      return;
+    }
+    anchorDownload(blob, fileName, okMsg);
+  }
+
+  function anchorDownload(blob, fileName, okMsg) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = fileName;
+    document.body.appendChild(a); a.click(); a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    showToast(okMsg + (location.protocol === "file:" ? "如果下載的檔名不是 .html，請改名成「" + fileName + "」。" : ""), 5200);
+  }
+
+  /* ---------- 書寫 ---------- */
+
+  function toNormalizedPoint(event) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: clamp((event.clientX - rect.left) / rect.width, 0, 1), y: clamp((event.clientY - rect.top) / rect.height, 0, 1) };
+  }
+
+  function renderStrokes() {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const ratio = window.devicePixelRatio || 1;
+    const context = canvas.getContext("2d");
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, rect.width, rect.height);
+    pageStates[currentPage].strokes.forEach((stroke) => drawStroke(context, stroke, rect.width, rect.height));
+  }
+
+  function drawStroke(context, stroke, width, height) {
+    if (!stroke.points || !stroke.points.length) return;
+    context.save();
+    context.globalAlpha = stroke.tool === "highlighter" ? 0.28 : 0.92;
+    context.strokeStyle = stroke.color || "#c51f2d";
+    context.fillStyle = stroke.color || "#c51f2d";
+    context.lineWidth = Math.max(1, Number(stroke.size || 4) * width / 1000);
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    const first = stroke.points[0];
+    context.beginPath();
+    context.moveTo(first.x * width, first.y * height);
+    stroke.points.slice(1).forEach((point) => context.lineTo(point.x * width, point.y * height));
+    if (stroke.points.length === 1) {
+      context.arc(first.x * width, first.y * height, context.lineWidth / 2, 0, Math.PI * 2);
+      context.fill();
+    } else {
+      context.stroke();
+    }
+    context.restore();
+  }
+
+  function distanceToSegment(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    if (!dx && !dy) return Math.hypot(px - ax, py - ay);
+    const t = clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy), 0, 1);
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+
+  function strokeHit(stroke, point, radius) {
+    const points = stroke.points || [];
+    for (let i = 0; i < points.length; i += 1) {
+      const a = points[i];
+      if (i === 0 && Math.hypot(point.x - a.x, point.y - a.y) <= radius) return true;
+      if (i > 0) { const b = points[i - 1]; if (distanceToSegment(point.x, point.y, b.x, b.y, a.x, a.y) <= radius) return true; }
+    }
+    return false;
+  }
+
+  function currentStroke(points) {
+    return { tool, color: tool === "highlighter" ? highlighterColor : penColor, size: tool === "highlighter" ? highlighterSize : penSize, points };
+  }
+
+  function finishDrawing() {
+    if (!drawSession) return;
+    const state = pageStates[currentPage];
+    if (drawSession.kind === "draw" && drawSession.points.length) {
+      state.undo.push(drawSession.before);
+      state.redo = [];
+      state.strokes = drawSession.before.concat([currentStroke(drawSession.points)]);
+    } else if (drawSession.kind === "erase" && drawSession.changed) {
+      state.undo.push(drawSession.before);
+      state.redo = [];
+    }
+    drawSession = null;
+    renderStrokes();
+    saveState();
+  }
+
+  function beginPointer(event) {
+    if (!["pen", "highlighter", "eraser"].includes(tool)) return;
+    event.preventDefault();
+    canvas.setPointerCapture(event.pointerId);
+    const point = toNormalizedPoint(event);
+    const state = pageStates[currentPage];
+    if (tool === "eraser") {
+      drawSession = { kind: "erase", before: clone(state.strokes), changed: false };
+      const radius = Math.max(0.006, penSize / 1000);
+      const filtered = state.strokes.filter((stroke) => !strokeHit(stroke, point, radius));
+      drawSession.changed = filtered.length !== state.strokes.length;
+      state.strokes = filtered;
+    } else {
+      drawSession = { kind: "draw", before: clone(state.strokes), points: [point] };
+    }
+    renderStrokes();
+  }
+
+  function movePointer(event) {
+    if (!drawSession) return;
+    event.preventDefault();
+    const point = toNormalizedPoint(event);
+    const state = pageStates[currentPage];
+    if (drawSession.kind === "draw") {
+      drawSession.points.push(point);
+      state.strokes = drawSession.before.concat([currentStroke(drawSession.points)]);
+    } else {
+      const radius = Math.max(0.006, penSize / 1000);
+      const filtered = state.strokes.filter((stroke) => !strokeHit(stroke, point, radius));
+      drawSession.changed = drawSession.changed || filtered.length !== state.strokes.length;
+      state.strokes = filtered;
+    }
+    renderStrokes();
+  }
+
+  function undo() {
+    const state = pageStates[currentPage];
+    if (!state.undo.length) return;
+    state.redo.push(clone(state.strokes));
+    state.strokes = state.undo.pop();
+    renderStrokes(); saveState();
+  }
+
+  function redo() {
+    const state = pageStates[currentPage];
+    if (!state.redo.length) return;
+    state.undo.push(clone(state.strokes));
+    state.strokes = state.redo.pop();
+    renderStrokes(); saveState();
+  }
+
+  function clearPageInk() {
+    const state = pageStates[currentPage];
+    if (!state.strokes.length) return;
+    state.undo.push(clone(state.strokes));
+    state.redo = [];
+    state.strokes = [];
+    renderStrokes(); saveState();
+    showToast("本頁筆跡已清除，可按復原恢復。", 3000);
+  }
+
+  /* ---------- 翻頁 ---------- */
+
+  function goToPage(pageIndex) {
+    const next = clamp(Number(pageIndex) || 0, 0, pageCount - 1);
+    stopSpeaking();
+    hideChoicePop();
+    currentPage = next;
+    selectedZoneId = null;
+    pageInput.value = String(next + 1);
+    pageImage.src = (data.pages[next] && data.pages[next].image) || "";
+    applyScale();
+    renderReads();
+    renderAnswers();
+    renderPageScore();
+    viewport.scrollTop = 0;
+    viewport.scrollLeft = 0;
+  }
+
+  /* ---------- 作答紀錄 ---------- */
+
+  function recordText() {
+    const lines = ["【" + (data.title || "互動學習單") + "】作答紀錄", "姓名：" + (studentName || "＿＿＿＿")];
+    records.forEach((r, i) => {
+      lines.push((i + 1) + ". " + r.time + "　第 " + r.page + " 頁　答對 " + r.ok + "／" + r.total + (r.open ? "　開放題 " + r.open : ""));
+      (r.wrong || []).forEach((w) => lines.push("　　再想想：" + w));
+    });
+    if (!records.length) lines.push("（還沒有紀錄）");
+    return lines.join("\n");
+  }
+
+  function openRecord() {
+    const body = $("recordBody");
+    body.innerHTML = "";
+    const nameRow = document.createElement("p");
+    const lab = document.createElement("label"); lab.textContent = "姓名：";
+    const inp = document.createElement("input"); inp.value = studentName; inp.style.fontSize = "18px"; inp.style.minHeight = "36px";
+    inp.addEventListener("input", () => { studentName = inp.value; safeStorageSet(storageKey + ":name", studentName); });
+    lab.appendChild(inp); nameRow.appendChild(lab); body.appendChild(nameRow);
+    if (!records.length) { const p = document.createElement("p"); p.textContent = "還沒有紀錄。寫完一頁按「✔ 對答案」就會記下來。"; body.appendChild(p); }
+    else {
+      const table = document.createElement("table");
+      table.innerHTML = "<thead><tr><th>時間</th><th>頁</th><th>答對</th><th>需要再想想</th></tr></thead>";
+      const tb = document.createElement("tbody");
+      records.forEach((r) => {
+        const tr = document.createElement("tr");
+        [r.time, String(r.page), r.ok + "／" + r.total + (r.open ? "（開放題 " + r.open + "）" : ""), (r.wrong || []).join("；") || "—"].forEach((t) => { const td = document.createElement("td"); td.textContent = t; tr.appendChild(td); });
+        tb.appendChild(tr);
+      });
+      table.appendChild(tb);
+      body.appendChild(table);
+    }
+    const dlg = $("recordDialog");
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", "");
+  }
+
+  function printRecord() {
+    $("recordDialog").close();
+    const area = $("printArea");
+    area.innerHTML = "";
+    const pre = document.createElement("pre");
+    pre.style.cssText = "font-family:var(--font);font-size:16pt;white-space:pre-wrap;padding:18mm;";
+    pre.textContent = recordText();
+    area.appendChild(pre);
+    window.print();
+  }
+
+  /* ---------- 列印 ---------- */
+
+  function inkImage(pageIndex) {
+    const st = pageStates[pageIndex];
+    if (!st.strokes.length) return null;
+    const p = data.pages[pageIndex];
+    const w = 1200, h = Math.round(1200 * p.height / p.width);
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const ctx = c.getContext("2d");
+    st.strokes.forEach((s) => drawStroke(ctx, s, w, h));
+    return c.toDataURL("image/png");
+  }
+
+  function printMark(item, page, cls, content) {
+    const p = data.pages[page];
+    const m = document.createElement("div");
+    m.className = "print-mark " + cls;
+    m.style.left = item.x * 100 + "%"; m.style.top = item.y * 100 + "%";
+    m.style.width = item.w * 100 + "%"; m.style.height = item.h * 100 + "%";
+    const zh = item.kind === "multiline" ? Math.min(item.h, 0.03) : item.h;
+    m.style.fontSize = "clamp(7pt, " + (zh * (p.height / p.width) * 100 * 0.62).toFixed(3) + "cqw, 30pt)";
+    if (content instanceof Node) m.appendChild(content); else m.textContent = content;
+    return m;
+  }
+
+  function fractionNode(n, d) {
+    const f = document.createElement("span"); f.className = "fraction";
+    const a = document.createElement("span"); a.textContent = n || "";
+    const b = document.createElement("span"); b.textContent = d || "";
+    f.append(a, b); return f;
+  }
+
+  function printLine(a) {
+    const ns = "http" + "://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 1000 1000");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;overflow:visible;";
+    const line = document.createElementNS(ns, "line");
+    line.setAttribute("x1", String((a.x1 != null ? a.x1 : a.x) * 1000));
+    line.setAttribute("y1", String((a.y1 != null ? a.y1 : a.y) * 1000));
+    line.setAttribute("x2", String((a.x2 != null ? a.x2 : a.x + a.w) * 1000));
+    line.setAttribute("y2", String((a.y2 != null ? a.y2 : a.y + a.h) * 1000));
+    line.setAttribute("stroke", "#c51f2d");
+    line.setAttribute("stroke-width", "2");
+    line.setAttribute("vector-effect", "non-scaling-stroke");
+    svg.appendChild(line);
+    return svg;
+  }
+
+  function circleNode() { const c = document.createElement("span"); c.className = "circle"; return c; }
+
+  function doPrint() {
+    const kind = (document.querySelector('input[name="printKind"]:checked') || {}).value || "blank";
+    const range = (document.querySelector('input[name="printRange"]:checked') || {}).value || "all";
+    $("printDialog").close();
+    const area = $("printArea");
+    area.innerHTML = "";
+    const pages = range === "current" ? [currentPage] : Array.from({ length: pageCount }, (_, i) => i);
+    pages.forEach((pi) => {
+      const p = data.pages[pi];
+      const box = document.createElement("div");
+      box.className = "print-page";
+      box.style.containerType = "inline-size";
+      const img = document.createElement("img"); img.src = p.image; img.alt = ""; box.appendChild(img);
+      const ov = document.createElement("div"); ov.className = "print-overlay"; box.appendChild(ov);
+      const st = pageStates[pi];
+      if (kind === "key") {
+        pageAnswers(pi).forEach((a) => {
+          if (a.kind === "note") return;
+          if (a.kind === "line") { ov.appendChild(printLine(a)); return; }
+          if (a.kind === "option" && !a.correct) return;
+          if (a.kind === "fraction") ov.appendChild(printMark(a, pi, "key", fractionNode(a.numerator, a.denominator)));
+          else if (a.kind === "circle" || a.kind === "option") ov.appendChild(printMark(a, pi, "key", circleNode()));
+          else ov.appendChild(printMark(a, pi, "key", correctText(a)));
+        });
+      }
+      if (kind === "work") {
+        pageAnswers(pi).forEach((a) => {
+          const r = st.responses[a.id];
+          if (r == null || r === "" || r === false) return;
+          if (a.kind === "fraction") ov.appendChild(printMark(a, pi, "work", fractionNode(r.n, r.d)));
+          else if (a.kind === "option" || a.kind === "circle") ov.appendChild(printMark(a, pi, "work", circleNode()));
+          else if (a.kind === "check") ov.appendChild(printMark(a, pi, "work", "✓"));
+          else ov.appendChild(printMark(a, pi, "work", String(r)));
+        });
+        const ink = inkImage(pi);
+        if (ink) { const ii = document.createElement("img"); ii.src = ink; ii.alt = ""; ii.style.cssText = "position:absolute;inset:0;width:100%;height:100%;"; box.appendChild(ii); }
+      }
+      area.appendChild(box);
+    });
+    window.setTimeout(() => window.print(), 150);
+  }
+
+  /* ---------- 更多選單 ---------- */
+
+  function openMenu() { $("moreMenu").hidden = false; $("moreBtn").setAttribute("aria-expanded", "true"); }
+  function closeMenu() { const m = $("moreMenu"); if (m) m.hidden = true; const b = $("moreBtn"); if (b) b.setAttribute("aria-expanded", "false"); }
+
+  /* ---------- 其他設定 ---------- */
+
+  function applyFont() {
+    document.body.classList.toggle("kai", fontKai);
+    $("fontBtn").textContent = "字型：" + (fontKai ? "標楷體" : "芫荽");
+  }
+
+  function applyAnswerScale() {
+    document.documentElement.style.setProperty("--answer-scale", String(answerScales[answerScaleIndex]));
+    $("answerSize").textContent = "作答字：" + answerScaleNames[answerScaleIndex];
+  }
+
+  function toggleFullscreen() {
+    const el = document.documentElement;
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    } else if (el.requestFullscreen) el.requestFullscreen();
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    else showToast("這個瀏覽器不支援全螢幕，可按 F11。", 3000);
+  }
+
+  function refreshControls() {
+    $("penSize").value = String(penSize);
+    $("highlighterSize").value = String(highlighterSize);
+    $("penSizeValue").textContent = penSize + " px";
+    $("highlighterSizeValue").textContent = highlighterSize + " px";
+    document.querySelectorAll("[data-color]").forEach((button) => {
+      const activeColor = button.dataset.palette === "highlighter" ? highlighterColor : penColor;
+      button.classList.toggle("selected", button.dataset.color === activeColor);
+    });
+  }
+
+  function handleKeydown(event) {
+    const target = event.target;
+    const editing = target && target.matches && (target.matches("input, textarea, select") || target.isContentEditable);
+    const key = String(event.key || "").toLowerCase();
+    if (event.isComposing) return;
+    if (editing && !(event.ctrlKey || event.metaKey)) return;
+    if ((event.ctrlKey || event.metaKey) && key === "z") {
+      if (editing) return;
+      event.preventDefault();
+      if (event.shiftKey) redo(); else undo();
+      return;
+    }
+    if (editing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (key === "v") setTool("v");
+    else if (key === "s") setTool("read");
+    else if (key === "p") setTool("pen");
+    else if (key === "h") setTool("highlighter");
+    else if (key === "e") setTool("eraser");
+    else if (key === "t") setToolsOpen(!toolsOpen);
+    else if (key === "escape") { hideChoicePop(); closeMenu(); setToolsOpen(false); stopSpeaking(); }
+    else if ((key === "delete" || key === "backspace") && tool === "edit") { event.preventDefault(); deleteSelectedZone(); }
+    else if (event.key === "ArrowLeft") { event.preventDefault(); goToPage(currentPage - 1); }
+    else if (event.key === "ArrowRight") { event.preventDefault(); goToPage(currentPage + 1); }
+  }
+
+  function bind() {
+    loadState();
+    if (data.sourceUrl) {
+      const s = $("sourceNote");
+      s.textContent = "　改編自：" + data.sourceUrl;
+    }
+    $("pageTotal").textContent = String(pageCount);
+    const savedToolbar = safeStorageGet(storageKey + ":toolbar");
+    if (["right", "left", "top", "bottom"].includes(savedToolbar)) toolbarPosition = savedToolbar;
+    setToolbarPosition(toolbarPosition, false);
+    setToolsOpen(false);
+    applyFont();
+    applyAnswerScale();
+    refreshControls();
+    app.dataset.mode = mode;
+    $("modeStudent").setAttribute("aria-pressed", String(mode === "student"));
+    $("modeTeacher").setAttribute("aria-pressed", String(mode === "teacher"));
+    setTool(tool);
+    goToPage(0);
+
+    $("moreBtn").addEventListener("click", (ev) => { ev.stopPropagation(); if ($("moreMenu").hidden) openMenu(); else closeMenu(); });
+    $("moreMenu").addEventListener("click", (ev) => { if (ev.target.closest("button")) window.setTimeout(closeMenu, 0); });
+    document.addEventListener("click", (ev) => { if (!ev.target.closest(".more-wrap")) closeMenu(); });
+    $("modeLabel").textContent = mode === "teacher" ? "老師講解模式" : "學生作答";
+    $("fitZoom").classList.toggle("active", zoomMode === "fit");
+    $("widthZoom").classList.toggle("active", zoomMode === "width");
+    $("prevPage").addEventListener("click", () => goToPage(currentPage - 1));
+    $("nextPage").addEventListener("click", () => goToPage(currentPage + 1));
+    pageInput.addEventListener("change", () => goToPage(Number(pageInput.value) - 1));
+    pageInput.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); goToPage(Number(pageInput.value) - 1); pageInput.blur(); } });
+    $("modeStudent").addEventListener("click", () => setMode("student"));
+    $("modeTeacher").addEventListener("click", () => setMode("teacher"));
+    $("checkPage").addEventListener("click", checkPage);
+    $("retryPage").addEventListener("click", retryPage);
+    $("openRecord").addEventListener("click", openRecord);
+    $("closeRecord").addEventListener("click", () => $("recordDialog").close());
+    $("copyRecord").addEventListener("click", () => copyText(recordText(), "已複製作答紀錄。"));
+    $("printRecord").addEventListener("click", printRecord);
+    $("clearRecord").addEventListener("click", () => { if (window.confirm("確定要清除全部作答紀錄嗎？")) { records = []; safeStorageSet(storageKey + ":records", "[]"); openRecord(); } });
+    $("readPage").addEventListener("click", readWholePage);
+    $("stopRead").addEventListener("click", stopSpeaking);
+    $("fitZoom").addEventListener("click", () => setZoomMode("fit"));
+    $("widthZoom").addEventListener("click", () => setZoomMode("width"));
+    $("zoomIn").addEventListener("click", () => changeZoom(1));
+    $("zoomOut").addEventListener("click", () => changeZoom(-1));
+    $("fullscreenBtn").addEventListener("click", toggleFullscreen);
+    $("printBtn").addEventListener("click", () => { const d = $("printDialog"); document.querySelector('input[name="printKind"][value="key"]').parentElement.hidden = mode !== "teacher"; if (mode !== "teacher") document.querySelector('input[name="printKind"][value="blank"]').checked = true; if (d.showModal) d.showModal(); else d.setAttribute("open", ""); });
+    $("doPrint").addEventListener("click", doPrint);
+    $("closePrint").addEventListener("click", () => $("printDialog").close());
+    $("showAll").addEventListener("click", () => setAllAnswers(true));
+    $("hideAll").addEventListener("click", () => setAllAnswers(false));
+    $("hintToggle").addEventListener("click", () => { hintVisible = !hintVisible; $("hintToggle").classList.toggle("active", hintVisible); renderAnswers(); });
+    $("answerMode").addEventListener("click", () => setTool("v"));
+    $("toolToggle").addEventListener("click", () => setToolsOpen(!toolsOpen));
+    $("addZone").addEventListener("click", addZone);
+    $("exportJson").addEventListener("click", () => copyText(manifestJson(), "已複製答案設定 JSON。"));
+    $("saveHtml").addEventListener("click", saveNewHtml);
+    $("fontBtn").addEventListener("click", () => { fontKai = !fontKai; applyFont(); saveState(); });
+    $("answerSize").addEventListener("click", () => { answerScaleIndex = (answerScaleIndex + 1) % answerScales.length; applyAnswerScale(); saveState(); });
+    $("rateInput").addEventListener("input", () => { $("rateValue").textContent = Number($("rateInput").value).toFixed(1); safeStorageSet("pdfiw-rate", $("rateInput").value); });
+    $("voiceStyle").addEventListener("change", () => { safeStorageSet("pdfiw-style", $("voiceStyle").value); speak("你好，這是目前的聲音。"); });
+    $("voiceSel").addEventListener("change", () => { voiceName = $("voiceSel").value; safeStorageSet("pdfiw-voice", voiceName); pickVoice(); speak("你好，這是目前的聲音。"); });
+    $("readOnTap").addEventListener("change", () => { safeStorageSet("pdfiw-tapread", $("readOnTap").checked ? "1" : "0"); updateReadInteractivity(); });
+    const savedRate = safeStorageGet("pdfiw-rate"); if (savedRate) { $("rateInput").value = savedRate; $("rateValue").textContent = Number(savedRate).toFixed(1); }
+    const savedStyle = safeStorageGet("pdfiw-style"); if (savedStyle && voiceStyles[savedStyle]) $("voiceStyle").value = savedStyle;
+    if (safeStorageGet("pdfiw-tapread") === "0") { $("readOnTap").checked = false; updateReadInteractivity(); }
+    if (synth) { fillVoices(); pickVoice(); if (synth.addEventListener) synth.addEventListener("voiceschanged", fillVoices); else synth.onvoiceschanged = fillVoices; }
+    document.querySelectorAll("[data-tool]").forEach((button) => button.addEventListener("click", () => setTool(button.dataset.tool)));
+    document.querySelectorAll("[data-toolbar-position]").forEach((button) => button.addEventListener("click", () => setToolbarPosition(button.dataset.toolbarPosition)));
+    document.querySelectorAll("[data-color]").forEach((button) => button.addEventListener("click", () => {
+      if (button.dataset.palette === "highlighter") highlighterColor = button.dataset.color; else penColor = button.dataset.color;
+      refreshControls(); saveState();
+    }));
+    $("penSize").addEventListener("input", (event) => { penSize = Number(event.target.value); refreshControls(); saveState(); });
+    $("highlighterSize").addEventListener("input", (event) => { highlighterSize = Number(event.target.value); refreshControls(); saveState(); });
+    $("undoInk").addEventListener("click", undo);
+    $("redoInk").addEventListener("click", redo);
+    $("clearInk").addEventListener("click", clearPageInk);
+    canvas.addEventListener("pointerdown", beginPointer);
+    canvas.addEventListener("pointermove", movePointer);
+    canvas.addEventListener("pointerup", finishDrawing);
+    canvas.addEventListener("pointercancel", finishDrawing);
+    document.addEventListener("pointerdown", (ev) => { if (!choicePop.hidden && !choicePop.contains(ev.target) && !(ev.target.closest && ev.target.closest(".student-zone"))) hideChoicePop(); });
+    window.addEventListener("keydown", handleKeydown);
+    window.addEventListener("resize", () => { hideChoicePop(); applyScale(); });
+    if (window.ResizeObserver) new ResizeObserver(applyScale).observe(viewport);
+    window.addEventListener("beforeunload", saveState);
+    window.addEventListener("afterprint", () => { $("printArea").innerHTML = ""; });
+    document.addEventListener("fullscreenchange", () => { $("fullscreenBtn").textContent = document.fullscreenElement ? "⛶ 離開全螢幕" : "⛶ 全螢幕"; window.setTimeout(applyScale, 150); });
+  }
+
+  bind();
+})();

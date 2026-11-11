@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF 互動學習單製作頁</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Iansui&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1f2a30;--muted:#5f6b72;--line:#d5dde0;--bg:#f4f7f8;--card:#fff;--accent:#16803c;--accent2:#1d4ed8;--warn:#b45309}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--ink:#e7eef1;--muted:#a9b6bc;--line:#3a464c;--bg:#151b1e;--card:#1f272b}}
+:root[data-theme="dark"]{--ink:#e7eef1;--muted:#a9b6bc;--line:#3a464c;--bg:#151b1e;--card:#1f272b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Iansui","芫荽",system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif;font-size:17px;line-height:1.6}
+header{display:flex;align-items:center;gap:12px;padding:14px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+header img{width:48px;height:48px}
+header h1{margin:0;font-size:22px}
+header p{margin:0;color:var(--muted);font-size:14px}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.card h2{margin:0 0 8px;font-size:19px}
+.step{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:var(--accent);color:#fff;font-size:15px;margin-right:6px}
+label{display:block;margin:8px 0 4px}
+input[type=text],input[type=url],input[type=password],select,textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+textarea{min-height:170px;font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+button{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+button:disabled{opacity:.5;cursor:not-allowed}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:18px;text-align:center;color:var(--muted)}
+.drop.over{border-color:var(--accent)}
+.msg{margin-top:8px;font-size:15px;white-space:pre-wrap}
+.msg.warn{color:var(--warn)}
+.msg.ok{color:var(--accent)}
+#preview{width:100%;height:80vh;border:1px solid var(--line);border-radius:12px;background:#fff;display:none}
+.hint{color:var(--muted);font-size:14px}
+details summary{cursor:pointer;font-weight:700}
+code{background:#0001;padding:0 4px;border-radius:4px}
+footer{max-width:1100px;margin:0 auto;padding:8px 16px 30px;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <img src="__LOGO__" alt="特工365">
+  <div><h1>PDF 互動學習單製作頁</h1><p>把 PDF 學習單變成能作答、對答案、語音報讀、畫筆書寫的互動網頁。檔案只在你的電腦處理，不會上傳。</p></div>
+</header>
+<main>
+  <section class="card">
+    <h2><span class="step">1</span>選擇 PDF 學習單</h2>
+    <p class="hint">Word 檔請先在 Word 按「檔案 → 另存新檔 → PDF」。</p>
+    <div id="drop" class="drop">把 PDF 拖到這裡，或 <input id="pdfFile" type="file" accept="application/pdf,.pdf,.docx,.doc"></div>
+    <div id="pdfMsg" class="msg"></div>
+  </section>
+  <section class="card">
+    <h2><span class="step">2</span>貼上 AI 給你的答案設定（JSON）</h2>
+    <p class="hint">在 Gemini、ChatGPT 或 Claude 上傳同一份 PDF，請它依「PDF 互動學習單小幫手」的規則產生答案 JSON，複製後貼在這裡。留空也可以，會做成「報讀＋畫筆」版，之後再用老師模式的「校正位置」加答案框。</p>
+    <textarea id="manifest" placeholder='{"title": "…", "pages": 2, "answers": [ … ], "reads": [ … ]}'></textarea>
+    <div id="jsonMsg" class="msg"></div>
+  </section>
+  <section class="card">
+    <h2><span class="step">3</span>設定</h2>
+    <div class="row">
+      <div><label for="title">學習單標題</label><input id="title" type="text" placeholder="預設用 PDF 檔名"></div>
+      <div><label for="sourceUrl">改編自（網址，可留空）</label><input id="sourceUrl" type="url" placeholder="https://"></div>
+      <div><label for="mode">開啟時的模式</label><select id="mode"><option value="student">學生作答</option><option value="teacher">老師講解</option></select></div>
+      <div><label for="pin">老師模式密碼（可留空）</label><input id="pin" type="text" placeholder="防學生誤按，非加密"></div>
+      <div><label for="quality">頁面清晰度</label><select id="quality"><option value="2.2">標準（建議）</option><option value="3">高（檔案較大）</option><option value="1.6">精簡（檔案較小）</option></select></div>
+      <div><label><input id="autoRead" type="checkbox" checked> 沒有朗讀區的頁面，自動用 PDF 文字建立</label></div>
+      <div><label><input id="addLogo" type="checkbox"> 頁首加上特工365 logo</label></div>
+    </div>
+    <div class="actions"><button id="buildBtn" class="primary" disabled>產生互動學習單</button></div>
+    <div id="buildMsg" class="msg"></div>
+  </section>
+  <section class="card">
+    <h2><span class="step">4</span>預覽、校正、下載</h2>
+    <p class="hint">在下面預覽中試作答。答案框位置不準時：按預覽上方「☰ 更多 → 👩‍🏫 老師講解」，再按右側「⚙️ 設定 → ✥ 校正位置」拖曳調整。調好後按這裡的下載，校正結果會一起存進檔案。</p>
+    <div class="actions"><button id="downloadBtn" class="primary" disabled>💾 下載互動學習單 HTML</button><button id="copyJsonBtn" disabled>複製目前答案設定 JSON</button></div>
+    <iframe id="preview" title="互動學習單預覽"></iframe>
+  </section>
+  <section class="card">
+    <details>
+      <summary>給 AI 的答案 JSON 格式（簡要）</summary>
+      <p>座標都用頁面比例 0–1，左上角是 (0,0)。<code>page</code> 從 0 開始。</p>
+      <ul>
+        <li>填空：<code>{"id":"p1-1","page":0,"kind":"text","x":0.3,"y":0.2,"w":0.1,"h":0.03,"answer":"56","accept":["五十六"]}</code></li>
+        <li>選詞填空／是非：加 <code>"choices":["○","✕"]</code></li>
+        <li>選擇題：每個選項一個框 <code>{"kind":"option","group":"第1題","correct":true,"text":"75 元",…}</code></li>
+        <li>分數：<code>{"kind":"fraction","numerator":"3","denominator":"4",…}</code></li>
+        <li>開放題：<code>{"kind":"multiline","answer":"參考答案",…}</code></li>
+        <li>連連看（老師講解用）：<code>{"kind":"line","x1":…,"y1":…,"x2":…,"y2":…}</code></li>
+        <li>不確定：<code>{"kind":"note","note":"這題條件不足"}</code></li>
+        <li>朗讀區：<code>"reads":[{"id":"r1","page":0,"x":…,"y":…,"w":…,"h":…,"text":"第一題…"}]</code></li>
+      </ul>
+    </details>
+  </section>
+</main>
+<footer>特工365 製作｜程式採 MIT 授權。使用前請確認學習單的著作權與分享範圍。</footer>
+
+<script type="application/json" id="tpl">__TEMPLATE_JSON__</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+(function () {
+  "use strict";
+  const TPL = JSON.parse(document.getElementById("tpl").textContent);
+  const $ = (id) => document.getElementById(id);
+  if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const KIND_NAMES = { text: "填空", multiline: "開放題", fraction: "分數", option: "選項", check: "打勾", circle: "圈選", line: "連線", note: "說明" };
+  let pdfBytes = null, pdfName = "", builtHtml = "", builtData = null;
+
+  function msg(id, text, cls) { const el = $(id); el.textContent = text; el.className = "msg " + (cls || ""); }
+
+  function loadFile(file) {
+    if (!file) return;
+    if (/\.(docx?|odt|rtf)$/i.test(file.name)) { msg("pdfMsg", "這是 Word 檔。請先在 Word 按「檔案 → 另存新檔 → 選 PDF」，再選那個 PDF。", "warn"); return; }
+    if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") { msg("pdfMsg", "請選擇 PDF 檔。", "warn"); return; }
+    pdfName = file.name.replace(/\.pdf$/i, "");
+    file.arrayBuffer().then((buf) => {
+      pdfBytes = new Uint8Array(buf);
+      return pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
+    }).then((doc) => {
+      msg("pdfMsg", "已讀取「" + file.name + "」，共 " + doc.numPages + " 頁。", "ok");
+      if (!$("title").value) $("title").placeholder = pdfName;
+      $("buildBtn").disabled = false;
+    }).catch((e) => msg("pdfMsg", "讀取 PDF 失敗：" + e.message, "warn"));
+  }
+
+  $("pdfFile").addEventListener("change", (e) => loadFile(e.target.files[0]));
+  const drop = $("drop");
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); loadFile(e.dataTransfer.files[0]); });
+
+  function parseManifest(pageCount) {
+    let raw = $("manifest").value.trim();
+    if (!raw) return { answers: [], reads: [] };
+    raw = raw.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+    let m;
+    try { m = JSON.parse(raw); } catch (e) { throw new Error("答案 JSON 格式有誤：" + e.message + "\n請確認是從 { 開頭、} 結尾，整段複製。"); }
+    if (Array.isArray(m)) m = { answers: m };
+    const warns = [];
+    m.answers = Array.isArray(m.answers) ? m.answers : [];
+    m.reads = Array.isArray(m.reads) ? m.reads : [];
+    m.reads = m.reads.concat(m.answers.filter((a) => a && a.kind === "read"));
+    m.answers = m.answers.filter((a) => a && a.kind !== "read");
+    if (m.pages && Number(m.pages) !== pageCount) warns.push("JSON 寫 " + m.pages + " 頁，但 PDF 有 " + pageCount + " 頁，請確認是同一份檔案。");
+    const seen = new Set();
+    const fix = (item, i, prefix) => {
+      if (!item.id) item.id = prefix + (i + 1);
+      if (seen.has(item.id)) item.id = item.id + "-" + i;
+      seen.add(item.id);
+      item.page = Number(item.page) || 0;
+      ["x", "y", "w", "h"].forEach((k) => { item[k] = Math.min(1, Math.max(0, Number(item[k]) || 0)); });
+      if (item.w <= 0) item.w = 0.06; if (item.h <= 0) item.h = 0.03;
+      if (item.page >= pageCount) warns.push(item.id + " 的 page 超出範圍（page 從 0 開始）。");
+    };
+    m.answers.forEach((a, i) => { fix(a, i, "a"); a.kind = a.kind || "text"; });
+    m.reads.forEach((r, i) => fix(r, i, "r"));
+    const groups = {};
+    m.answers.filter((a) => a.kind === "option").forEach((a) => { const g = a.page + ":" + (a.group || a.id); (groups[g] = groups[g] || []).push(a); });
+    Object.keys(groups).forEach((g) => { if (!groups[g].some((o) => o.correct)) warns.push("選擇題 " + g.split(":")[1] + " 沒有標示正確選項（correct: true）。"); });
+    m.answers.filter((a) => Array.isArray(a.choices) && a.answer != null && !a.choices.map(String).includes(String(a.answer))).forEach((a) => warns.push(a.id + " 的 choices 裡沒有正確答案。"));
+    m._warns = warns;
+    return m;
+  }
+
+  async function sha(bytes) {
+    const d = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(d)).slice(0, 10).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  async function pageTextReads(page, pageIndex, viewport) {
+    const tc = await page.getTextContent();
+    const items = tc.items.filter((it) => it.str && it.str.trim()).map((it) => {
+      const [x, yBase] = viewport.convertToViewportPoint(it.transform[4], it.transform[5]);
+      const h = Math.hypot(it.transform[2], it.transform[3]) || it.height || 10;
+      return { x, y: yBase - h, w: it.width, h, str: it.str };
+    }).sort((a, b) => a.y - b.y || a.x - b.x);
+    const lines = [];
+    items.forEach((it) => {
+      const line = lines.find((l) => Math.abs(l.y - it.y) < it.h * 0.5);
+      if (line) { line.items.push(it); line.y = Math.min(line.y, it.y); line.h = Math.max(line.h, it.h); }
+      else lines.push({ y: it.y, h: it.h, items: [it] });
+    });
+    const W = viewport.width, H = viewport.height;
+    return lines.map((l, n) => {
+      l.items.sort((a, b) => a.x - b.x);
+      const x0 = Math.min(...l.items.map((i) => i.x)), x1 = Math.max(...l.items.map((i) => i.x + i.w));
+      const text = l.items.map((i) => i.str).join("").replace(/\s+/g, " ").trim();
+      return { id: "auto-p" + (pageIndex + 1) + "-" + (n + 1), page: pageIndex, x: +(x0 / W - 0.004).toFixed(4), y: +(l.y / H - 0.003).toFixed(4), w: +((x1 - x0) / W + 0.008).toFixed(4), h: +(l.h / H + 0.008).toFixed(4), text, auto: true };
+    }).filter((r) => r.text.replace(/[\W_]/g, "").length >= 2).map((r) => { r.x = Math.max(0, r.x); r.y = Math.max(0, r.y); r.w = Math.min(r.w, 1 - r.x); r.h = Math.min(r.h, 1 - r.y); return r; });
+  }
+
+  function fillShell(values) {
+    return TPL.shell.replace(/__(TITLE|VERSION|FONT_LINK|FONT_FACE|CSS|LOGO_HTML|DATA|JS)__/g, (_, k) => values[k]);
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+  function safeJson(v) { return JSON.stringify(v).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026"); }
+
+  function makeHtml(d) {
+    return fillShell({
+      TITLE: esc(d.title), VERSION: esc(d.version),
+      FONT_LINK: '  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Iansui&display=swap">',
+      FONT_FACE: "", CSS: TPL.css, LOGO_HTML: $("addLogo").checked ? '      <img class="brand-logo" src="' + TPL.logo + '" alt="特工365">\n' : "", DATA: safeJson(d), JS: TPL.js
+    });
+  }
+
+  $("buildBtn").addEventListener("click", async () => {
+    if (!pdfBytes) return;
+    $("buildBtn").disabled = true;
+    msg("buildMsg", "製作中，請稍候…");
+    try {
+      const doc = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
+      const m = parseManifest(doc.numPages);
+      const scale = Number($("quality").value) || 2.2;
+      const pages = [];
+      const autoReads = [];
+      const pagesWithReads = new Set(m.reads.map((r) => r.page));
+      for (let i = 1; i <= doc.numPages; i += 1) {
+        msg("buildMsg", "轉換第 " + i + "／" + doc.numPages + " 頁…");
+        const page = await doc.getPage(i);
+        const vp1 = page.getViewport({ scale: 1 });
+        const vp = page.getViewport({ scale });
+        const c = document.createElement("canvas");
+        c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        pages.push({ width: vp1.width, height: vp1.height, image: c.toDataURL("image/png") });
+        if ($("autoRead").checked && !pagesWithReads.has(i - 1)) autoReads.push(...(await pageTextReads(page, i - 1, vp1)));
+      }
+      const version = m.version || "v1";
+      builtData = {
+        title: $("title").value.trim() || m.title || pdfName || "互動學習單", version, source: (pdfName || "worksheet") + ".pdf",
+        sourceUrl: $("sourceUrl").value.trim() || m.sourceUrl || "", pageCount: pages.length, pages,
+        answers: m.answers, reads: m.reads.concat(autoReads), sections: m.sections || [],
+        storageKey: "pdf-interactive-worksheet:" + (await sha(pdfBytes)) + ":" + version + ":" + pages.length,
+        defaultMode: $("mode").value
+      };
+      if ($("pin").value.trim()) builtData.teacherPin = $("pin").value.trim();
+      builtHtml = makeHtml(builtData);
+      const frame = $("preview");
+      frame.style.display = "block";
+      frame.srcdoc = builtHtml;
+      $("downloadBtn").disabled = false;
+      $("copyJsonBtn").disabled = false;
+      const kinds = {};
+      m.answers.forEach((a) => { kinds[a.kind] = (kinds[a.kind] || 0) + 1; });
+      msg("buildMsg", "完成！共 " + pages.length + " 頁、答案框 " + m.answers.length + " 個" + (Object.keys(kinds).length ? "（" + Object.entries(kinds).map(([k, v]) => (KIND_NAMES[k] || k) + " " + v).join("、") + "）" : "") + "、朗讀區 " + builtData.reads.length + " 個（自動 " + autoReads.length + "）。檔案約 " + (builtHtml.length / 1048576).toFixed(1) + " MB。" + (m._warns.length ? "\n請注意：\n・" + m._warns.join("\n・") : ""), m._warns.length ? "warn" : "ok");
+      frame.scrollIntoView({ behavior: "smooth" });
+    } catch (e) {
+      msg("buildMsg", e.message, "warn");
+    }
+    $("buildBtn").disabled = false;
+  });
+
+  function currentData() {
+    const d = Object.assign({}, builtData);
+    try {
+      const raw = $("preview").contentWindow.localStorage.getItem(builtData.storageKey + ":edits");
+      if (raw) { const e = JSON.parse(raw); if (Array.isArray(e.answers)) d.answers = e.answers; if (Array.isArray(e.reads)) d.reads = e.reads; }
+    } catch (_) { /* 取不到就用原始設定 */ }
+    return d;
+  }
+
+  $("downloadBtn").addEventListener("click", () => {
+    const html = makeHtml(currentData());
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+    a.download = (builtData.title || "互動學習單").replace(/[\\/:*?"<>|]/g, "_") + "_互動學習單.html";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+
+  $("copyJsonBtn").addEventListener("click", () => {
+    const d = currentData();
+    const json = JSON.stringify({ title: d.title, version: d.version, sourceUrl: d.sourceUrl, pages: d.pageCount, answers: d.answers, reads: d.reads.filter((r) => !r.auto) }, null, 2);
+    navigator.clipboard.writeText(json).then(() => msg("buildMsg", "已複製答案設定 JSON。", "ok"));
+  });
+
+  if (!window.pdfjsLib) msg("pdfMsg", "PDF 工具載入失敗，請確認網路連線後重新整理。", "warn");
+})();
+</script>
+</body>
+</html>

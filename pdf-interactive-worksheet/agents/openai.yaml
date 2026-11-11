@@ -1,0 +1,4 @@
+interface:
+  display_name: "PDF 互動學習單小幫手"
+  short_description: "把 PDF 學習單保留原版面，做成可作答、對答案、語音報讀的離線互動 HTML"
+  default_prompt: "請把這份 PDF 學習單做成互動學習單：保留原版面，學生可以作答、對答案、語音報讀，老師可以點答案講解。"

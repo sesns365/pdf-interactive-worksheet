@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="offline-worksheet-version" content="__VERSION__">
+  <title>__TITLE__｜互動學習單 __VERSION__</title>
+__FONT_LINK__
+  <style>__FONT_FACE__</style>
+  <style>__CSS__</style>
+</head>
+<body>
+  <div id="app" data-toolbar="right" data-tools-open="false" data-mode="student">
+    <header class="topbar" aria-label="頁面導覽">
+      <div class="brand"><span class="title">__TITLE__</span><span class="version"><span id="modeLabel">學生作答</span>　__VERSION__<span id="sourceNote"></span></span></div>
+      <div class="nav-group pager" aria-label="翻頁">
+        <button id="prevPage" type="button" title="上一頁（←）">◀<span class="btn-text"> 上一頁</span></button>
+        <span class="page-pill"><label class="sr-only" for="pageInput">第幾頁</label><input id="pageInput" class="page-input" type="number" min="1" value="1" inputmode="numeric" title="輸入頁碼">／<span id="pageTotal"></span></span>
+        <button id="nextPage" type="button" title="下一頁（→）"><span class="btn-text">下一頁 </span>▶</button>
+      </div>
+      <div class="nav-group" aria-label="報讀">
+        <button id="readPage" type="button" class="read-btn" title="朗讀這一頁">🔊 唸給我聽</button>
+        <button id="stopRead" type="button" class="read-btn" title="停止朗讀" hidden>⏹ 停止</button>
+      </div>
+      <div class="nav-group student-only" aria-label="作答">
+        <button id="checkPage" type="button" class="primary" title="檢查這一頁的答案">✔ 對答案</button>
+      </div>
+      <div class="nav-group teacher-only" aria-label="答案">
+        <button id="showAll" type="button" title="顯示這一頁全部答案">👀 顯示答案</button>
+        <button id="hideAll" type="button" title="隱藏這一頁全部答案">🙈 隱藏答案</button>
+      </div>
+      <div class="nav-group" aria-label="大小">
+        <button id="zoomOut" type="button" title="字變小" aria-label="縮小">A−</button>
+        <span id="zoomLabel" class="page-count">100%</span>
+        <button id="zoomIn" type="button" title="字變大" aria-label="放大">A＋</button>
+      </div>
+      <div class="more-wrap">
+        <button id="moreBtn" type="button" aria-haspopup="true" aria-expanded="false" title="更多功能">☰<span class="btn-text"> 更多</span></button>
+        <div id="moreMenu" class="more-menu" hidden>
+          <div class="menu-title student-only">作答</div>
+          <button id="openRecord" type="button" class="student-only">📋 作答紀錄</button>
+          <button id="retryPage" type="button" class="student-only">↺ 這頁重新作答</button>
+          <div class="menu-title">畫面</div>
+          <button id="fitZoom" type="button">📄 看整頁</button>
+          <button id="widthZoom" type="button" class="active">↔ 放大到頁寬</button>
+          <button id="fullscreenBtn" type="button">⛶ 全螢幕</button>
+          <button id="printBtn" type="button">🖨 列印</button>
+          <div class="menu-title teacher-only">老師工具</div>
+          <button id="hintToggle" type="button" class="teacher-only">▭ 顯示答案位置</button>
+          <div class="menu-title">模式</div>
+          <button id="modeStudent" type="button" class="mode-btn">✏️ 學生作答</button>
+          <button id="modeTeacher" type="button" class="mode-btn">👩‍🏫 老師講解</button>
+        </div>
+      </div>
+__LOGO_HTML__    </header>
+    <div class="main-layout">
+      <aside id="toolPanel" class="tool-panel" data-position="right" aria-expanded="false" aria-label="工具">
+        <div class="tool-head rail">
+          <button data-tool="v" type="button" class="rail-btn" aria-pressed="true" title="作答（V）"><span class="ri">👆</span><span class="tool-v-name">作答</span></button>
+          <button data-tool="read" type="button" class="rail-btn" aria-pressed="false" title="點題目朗讀（S）"><span class="ri">🔊</span>點讀</button>
+          <button data-tool="pen" type="button" class="rail-btn" aria-pressed="false" title="畫筆（P）"><span class="ri">✏️</span>畫筆</button>
+          <button data-tool="highlighter" type="button" class="rail-btn" aria-pressed="false" title="螢光筆（H）"><span class="ri">🖍️</span>螢光筆</button>
+          <button data-tool="eraser" type="button" class="rail-btn" aria-pressed="false" title="橡皮擦（E）"><span class="ri">🧽</span>擦掉</button>
+          <button id="undoInk" type="button" class="rail-btn" title="復原（Ctrl＋Z）"><span class="ri">↶</span>復原</button>
+          <button id="toolToggle" type="button" class="rail-btn tool-toggle" aria-expanded="false" title="設定（T）"><span class="ri">⚙️</span>設定</button>
+          <span id="toolStatus" class="sr-only" aria-live="polite">作答</span>
+          <button id="answerMode" type="button" hidden>點答案</button>
+        </div>
+        <div class="tool-extra">
+          <section class="tool-section">
+            <div class="tool-section-title">顏色與粗細</div>
+            <div class="tool-row"><span class="tool-label">畫筆</span><button class="color-dot selected" data-color="#c51f2d" data-palette="pen" style="background:#c51f2d" title="畫筆紅色"></button><button class="color-dot" data-color="#276ef1" data-palette="pen" style="background:#276ef1" title="畫筆藍色"></button><button class="color-dot" data-color="#16803c" data-palette="pen" style="background:#16803c" title="畫筆綠色"></button><button class="color-dot" data-color="#202124" data-palette="pen" style="background:#202124" title="畫筆黑色"></button><input id="penSize" class="size-input" type="range" min="2" max="14" value="4" aria-label="畫筆粗細"><span id="penSizeValue" class="tool-label">4 px</span></div>
+            <div class="tool-row"><span class="tool-label">螢光筆</span><button class="color-dot selected" data-color="#f6c945" data-palette="highlighter" style="background:#f6c945" title="螢光筆黃色"></button><button class="color-dot" data-color="#69b7ff" data-palette="highlighter" style="background:#69b7ff" title="螢光筆藍色"></button><button class="color-dot" data-color="#8ee07a" data-palette="highlighter" style="background:#8ee07a" title="螢光筆綠色"></button><input id="highlighterSize" class="size-input" type="range" min="8" max="40" value="18" aria-label="螢光筆粗細"><span id="highlighterSizeValue" class="tool-label">18 px</span></div>
+          </section>
+          <section class="tool-section">
+            <div class="tool-section-title">筆跡</div>
+            <div class="tool-row"><button id="redoInk" type="button" title="Ctrl／⌘＋Shift＋Z：重做">↷ 重做</button><button id="clearInk" type="button" title="清除這一頁的筆跡">🗑 清除這頁筆跡</button></div>
+          </section>
+          <section class="tool-section">
+            <div class="tool-section-title">報讀設定</div>
+            <div class="tool-row"><label class="tool-label" for="voiceStyle">語音風格</label><select id="voiceStyle"><option value="normal">一般</option><option value="gentle">溫和慢讀</option><option value="lively">活潑</option><option value="clear">清楚逐字</option></select></div>
+            <div class="tool-row"><label class="tool-label" for="rateInput">語速</label><input id="rateInput" class="size-input" type="range" min="0.5" max="1.4" step="0.1" value="0.9"><span id="rateValue" class="tool-label">0.9</span></div>
+            <div class="tool-row"><label class="tool-label" for="voiceSel">聲音</label><select id="voiceSel"><option value="">自動（中文）</option></select></div>
+            <div class="tool-row"><label><input id="readOnTap" type="checkbox" checked> 學生作答時點題目就朗讀</label></div>
+          </section>
+          <section class="tool-section">
+            <div class="tool-section-title">顯示</div>
+            <div class="tool-row"><button id="fontBtn" type="button" title="切換字型">字型：芫荽</button><button id="answerSize" type="button" title="作答文字大小">作答字：中</button></div>
+          </section>
+          <section class="tool-section">
+            <div class="tool-section-title">工具列位置</div>
+            <div class="tool-row"><button data-toolbar-position="right" type="button">右側</button><button data-toolbar-position="left" type="button">左側</button><button data-toolbar-position="top" type="button">上方</button><button data-toolbar-position="bottom" type="button">下方</button></div>
+          </section>
+          <section class="tool-section teacher-only">
+            <div class="tool-section-title">老師：答案位置校正</div>
+            <div class="tool-row"><button data-tool="edit" type="button" aria-pressed="false" title="拖曳答案框調整位置">✥ 校正位置</button><button id="addZone" type="button" title="在本頁新增答案框">＋ 新增框</button></div>
+            <div class="tool-row"><button id="exportJson" type="button" title="複製答案設定 JSON">複製 JSON</button><button id="saveHtml" type="button" title="下載含校正結果的新 HTML">💾 下載新版</button></div>
+            <div class="hint-note">校正時：拖曳框可移動，拖右下角可調大小，點兩下可改答案，選取後按 Delete 刪除。</div>
+          </section>
+        </div>
+      </aside>
+      <main id="viewport" class="viewport" aria-label="學習單閱讀區">
+        <div id="pageScore" class="page-score" role="status" aria-live="polite" hidden></div>
+        <div id="pageStage" class="page-stage" style="--page-w: 1px; --page-h: 1px;">
+          <img id="pageImage" class="page-image" alt="學習單頁面">
+          <div id="readLayer" class="read-layer" aria-label="報讀區"></div>
+          <div id="answerLayer" class="answer-layer" aria-label="作答區"></div>
+          <canvas id="drawingCanvas" class="drawing-canvas" aria-label="書寫層"></canvas>
+        </div>
+        <details class="help">
+          <summary>❓ 怎麼使用</summary>
+          <div class="help-grid">
+            <div><b>✏️ 學生</b><br>1. 按「🔊 唸給我聽」聽題目，也可以點題目只聽一題。<br>2. 在框框裡寫答案：打字、點詞語，或點選項畫圈。<br>3. 寫完按「✔ 對答案」。綠色是答對，橘色再想想，改好再按一次。<br>4. 要畫線、算算看，用右邊的「✏️ 畫筆」。</div>
+            <div><b>👩‍🏫 老師</b><br>「☰ 更多 → 老師講解」切換模式，點答案位置顯示答案；畫筆收合後仍可使用。<br>答案框沒對準：「⚙️ 設定 → 校正位置」拖曳調整，再按「下載新版」。<br>快捷鍵：V 作答、S 點讀、P 畫筆、H 螢光筆、E 橡皮擦、T 設定、←／→ 翻頁、Ctrl＋Z 復原。</div>
+          </div>
+          <div class="help-note">版本 __VERSION__。作答、筆跡與紀錄只存在這台裝置的瀏覽器，不會上傳。</div>
+        </details>
+      </main>
+    </div>
+  </div>
+  <div id="choicePop" class="choice-pop" role="listbox" aria-label="選擇詞語" hidden></div>
+  <dialog id="recordDialog" class="record-dialog">
+    <h2>作答紀錄</h2>
+    <div id="recordBody" class="record-body"></div>
+    <div class="dialog-actions"><button id="copyRecord" type="button">複製紀錄</button><button id="printRecord" type="button">列印紀錄</button><button id="clearRecord" type="button">清除紀錄</button><button id="closeRecord" type="button" class="primary">關閉</button></div>
+  </dialog>
+  <dialog id="printDialog" class="record-dialog">
+    <h2>列印</h2>
+    <div class="print-options">
+      <label><input type="radio" name="printKind" value="blank" checked> 空白學習單</label>
+      <label><input type="radio" name="printKind" value="work"> 含學生作答與筆跡</label>
+      <label><input type="radio" name="printKind" value="key"> 答案卷（教師版）</label>
+      <label><input type="radio" name="printRange" value="all" checked> 全部頁面</label>
+      <label><input type="radio" name="printRange" value="current"> 只印本頁</label>
+    </div>
+    <div class="dialog-actions"><button id="doPrint" type="button" class="primary">列印</button><button id="closePrint" type="button">取消</button></div>
+  </dialog>
+  <div id="printArea" class="print-area" aria-hidden="true"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script type="application/json" id="worksheet-data">__DATA__</script>
+  <script>__JS__</script>
+</body>
+</html>
