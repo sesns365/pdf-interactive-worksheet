@@ -310,10 +310,44 @@
     pickVoice();
   }
 
+  // 數學符號改成台灣國小課本的唸法（老師寫好的口語文字不受影響）
+  const UNI_FRAC = { "½": "2分之1", "⅓": "3分之1", "⅔": "3分之2", "¼": "4分之1", "¾": "4分之3", "⅕": "5分之1", "⅖": "5分之2", "⅗": "5分之3", "⅘": "5分之4", "⅙": "6分之1", "⅚": "6分之5", "⅛": "8分之1", "⅜": "8分之3", "⅝": "8分之5", "⅞": "8分之7" };
+  const UNITS = [
+    ["km²", "平方公里"], ["cm²", "平方公分"], ["m²", "平方公尺"], ["cm³", "立方公分"], ["m³", "立方公尺"],
+    ["km2", "平方公里"], ["cm2", "平方公分"], ["m2", "平方公尺"], ["cm3", "立方公分"], ["m3", "立方公尺"],
+    ["mm", "毫米"], ["cm", "公分"], ["km", "公里"], ["kg", "公斤"], ["mg", "毫克"], ["mL", "毫公升"], ["ml", "毫公升"],
+    ["m", "公尺"], ["g", "公克"], ["L", "公升"], ["ℓ", "公升"], ["t", "公噸"]
+  ];
+  const D = "(\\d+(?:\\.\\d+)?)";
+  function mathToSpeech(text) {
+    let t = String(text || "").replace(/[０-９．＋－＝％／：＜＞]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+    t = t.replace(/[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/g, (c) => UNI_FRAC[c]);
+    t = t.replace(/(\d+)\s*又\s*(\d+)\s*\/\s*(\d+)/g, "$1又$3分之$2")          // 2又3/4 → 2又4分之3
+      .replace(/(\d+)\s+(\d+)\s*\/\s*(\d+)/g, "$1又$3分之$2")                  // 2 3/4 → 2又4分之3
+      .replace(/(\d+)\s*\/\s*(\d+)/g, "$2分之$1");                               // 3/4 → 4分之3
+    t = t.replace(new RegExp(D + "\\s*°\\s*C", "g"), "攝氏$1度").replace(new RegExp(D + "\\s*%", "g"), "百分之$1");
+    UNITS.forEach(([u, w]) => { t = t.replace(new RegExp(D + "\\s*" + u.replace(/[²³]/g, (c) => c) + "(?![A-Za-z0-9²³])", "g"), "$1" + w); });
+    t = t.replace(/(\d)\s*(?:…+|\.{3,})\s*(\d)/g, "$1餘$2")                      // 17÷5＝3…2
+      .replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b(?!\s*:)/g, (m, h, mi) => /比/.test(t) ? h + "比" + mi : h + "點" + (mi === "00" ? "" : (mi[0] === "0" ? "零" + mi[1] : mi) + "分"))
+      .replace(/(\d)\s*:\s*(\d)/g, "$1比$2");
+    t = t.replace(/\s*(?:≧|≥)\s*/g, "大於或等於").replace(/\s*(?:≦|≤)\s*/g, "小於或等於").replace(/\s*≠\s*/g, "不等於")
+      .replace(/\s*(?:≒|≈)\s*/g, "約等於").replace(/\s*=\s*/g, "等於")
+      .replace(/([\d)）□?？])\s*>\s*(?=[\d(（□?？])/g, "$1大於").replace(/([\d)）□?？])\s*<\s*(?=[\d(（□?？])/g, "$1小於")
+      .replace(/\s*[×＊]\s*/g, "乘以").replace(/(\d|[)）□])\s*[✕xX*]\s*(?=[\d(（□])/g, "$1乘以")
+      .replace(/\s*÷\s*/g, "除以")
+      .replace(/\s*\+\s*/g, "加").replace(/([\d)）□?？])\s*[-−–]\s*(?=[\d(（□?？])/g, "$1減")
+      .replace(/π/g, "派").replace(/∠/g, "角").replace(/△/g, "三角形").replace(/⊥/g, "垂直於")
+      .replace(/(等於|是)\s*[?？]/g, "$1多少")
+      .replace(/(\d+)\s*²/g, "$1的平方").replace(/(\d+)\s*³/g, "$1的立方");
+    t = t.replace(/(^|[^\d.第])2\s*(?=(?:個|隻|本|支|枝|張|條|顆|位|名|人|元|塊|台|輛|杯|碗|瓶|包|盒|把|件|次|天|週|倍|朵|根|片|頁|堂|組|袋|盒|公|小時|分鐘|點|歲|層|排|列|條))/g, "$1兩");
+    return t;
+  }
+
   function cleanForSpeech(text) {
-    return String(text || "")
+    return mathToSpeech(String(text || "")
       .replace(/[（(]\s*[　 ]*\s*[）)]/g, "，空格，")
-      .replace(/_{2,}|＿{1,}|□+|〔\s*〕/g, "，空格，")
+      .replace(/_{2,}|＿{1,}|〔\s*〕/g, "，空格，"))
+      .replace(/□+/g, "，空格，")
       .replace(/\s+/g, " ")
       .trim();
   }
@@ -1100,34 +1134,152 @@
     showToast("本頁筆跡已清除，可按復原恢復。", 3000);
   }
 
-  /* ---------- 計算紙（小白板）：每頁一張，可拖曳、縮放，內容會保存 ---------- */
+  /* ---------- 便利貼計算紙：每頁可以貼很多張，可拖曳、縮放、縮小，內容會保存 ---------- */
 
-  const pad = $("scratchPad");
-  const padCanvas = $("padCanvas");
-  let padTool = "pen";
-  let padSession = null;
-  let padState = {}; // { 頁碼: { strokes, undo, grid, rect } }
+  const noteLayer = $("noteLayer");
+  let noteState = {}; // { 頁碼: [ { id, color, grid, mini, rect, strokes, undo } ] }
+  let noteSeq = 0;
+  const NOTE_COLORS = ["#fff3bf", "#ffd6e7", "#d6ecff", "#d9f5d6", "#ffe2c4", "#ece0ff"];
+  const INK_COLORS = ["#202124", "#c51f2d", "#1d4ed8", "#16803c"];
 
-  function getPad() {
-    if (!padState[currentPage]) padState[currentPage] = { strokes: [], undo: [], grid: true };
-    return padState[currentPage];
+  function pageNotes() { if (!Array.isArray(noteState[currentPage])) noteState[currentPage] = []; return noteState[currentPage]; }
+  function saveNotes() { safeStorageSet(storageKey + ":notes", JSON.stringify(noteState, (k, v) => (k === "undo" ? undefined : v))); updateNoteCount(); }
+  function loadNotes() { try { noteState = JSON.parse(safeStorageGet(storageKey + ":notes") || "{}") || {}; } catch (_) { noteState = {}; } }
+  function updateNoteCount() {
+    const btn = $("padBtn"); let badge = btn.querySelector(".note-count");
+    const n = pageNotes().length;
+    if (!n) { if (badge) badge.remove(); return; }
+    if (!badge) { badge = document.createElement("span"); badge.className = "note-count"; btn.appendChild(badge); }
+    badge.textContent = String(n);
   }
-  function savePads() { safeStorageSet(storageKey + ":pads", JSON.stringify(padState)); }
-  function loadPads() { try { padState = JSON.parse(safeStorageGet(storageKey + ":pads") || "{}") || {}; } catch (_) { padState = {}; } }
 
-  function renderPad() {
-    const rect = padCanvas.getBoundingClientRect();
+  function addNote() {
+    const notes = pageNotes();
+    const n = notes.length;
+    const w = Math.min(360, window.innerWidth * 0.86), h = Math.min(300, window.innerHeight * 0.5);
+    const left = clamp(window.innerWidth - w - 110 - (n % 5) * 30, 8, window.innerWidth - w - 8);
+    const top = clamp(110 + (n % 5) * 52, 8, window.innerHeight - h - 8);
+    const note = { id: "n" + Date.now().toString(36) + (noteSeq++), color: n % NOTE_COLORS.length, ink: "#202124", grid: true, mini: false, rect: { left, top, width: Math.round(w), height: Math.round(h) }, strokes: [] };
+    notes.push(note);
+    saveNotes();
+    renderNotes();
+  }
+
+  function renderNotes() {
+    noteLayer.innerHTML = "";
+    pageNotes().forEach((note) => { const el = buildNote(note); el._note = note; noteLayer.appendChild(el); });
+    restackNotes();
+    updateNoteCount();
+  }
+
+  // 疊合順序＝陣列順序（後面的蓋在上面），用 z-index 表現，不搬動 DOM
+  function restackNotes() {
+    const notes = pageNotes();
+    Array.from(noteLayer.children).forEach((el) => { el.style.zIndex = String(notes.indexOf(el._note) + 1); });
+  }
+  function moveLayer(note, dir) {
+    const notes = pageNotes();
+    const i = notes.indexOf(note), j = dir === "top" ? notes.length - 1 : i + dir;
+    if (i < 0 || i === j) { if (dir !== "top") showToast(dir > 0 ? "這張已經在最上面了。" : "這張已經在最下面了。", 1800); return; }
+    if (j < 0 || j >= notes.length) { showToast(dir > 0 ? "這張已經在最上面了。" : "這張已經在最下面了。", 1800); return; }
+    notes.splice(i, 1); notes.splice(j, 0, note);
+    restackNotes(); saveNotes();
+  }
+
+  function buildNote(note) {
+    const el = document.createElement("section");
+    el.className = "sticky-note c" + (note.color || 0) + (note.grid !== false ? " grid" : "") + (note.mini ? " mini" : "");
+    el.setAttribute("aria-label", "便利貼計算紙");
+    const r = note.rect;
+    el.style.left = clamp(r.left, 0, Math.max(0, window.innerWidth - 120)) + "px";
+    el.style.top = clamp(r.top, 0, Math.max(0, window.innerHeight - 60)) + "px";
+    el.style.width = r.width + "px"; el.style.height = r.height + "px";
+    el.innerHTML = '<header class="pad-head" title="按住這裡可以移動"><span class="pad-title">📝 計算紙</span>' +
+      '<button type="button" data-act="up" title="疊在上面（往上移一層）">⬆</button><button type="button" data-act="down" title="壓到下面（往下移一層）">⬇</button>' +
+      '<button type="button" data-act="mini" title="縮小／展開">' + (note.mini ? "▢" : "—") + '</button><button type="button" data-act="close" title="撕掉這張">✖</button>' +
+      '<span class="pad-tools"><button type="button" data-act="pen" class="active" title="寫">✏️</button><button type="button" data-act="eraser" title="擦">🧽</button>' +
+      '<button type="button" data-act="undo" title="復原">↶</button><button type="button" data-act="grid" title="格線">▦</button>' +
+      '<button type="button" data-act="color" title="選顏色">🎨</button><button type="button" data-act="clear" title="全部擦掉">🗑</button></span></header>' +
+      '<div class="note-palette" hidden><span>紙</span>' + NOTE_COLORS.map((c, i) => '<button type="button" class="pal-dot" data-paper="' + i + '" style="background:' + c + '" title="紙的顏色"></button>').join("") +
+      '<span>筆</span>' + INK_COLORS.map((c) => '<button type="button" class="pal-dot" data-ink="' + c + '" style="background:' + c + '" title="筆的顏色"></button>').join("") + '</div>' +
+      '<canvas class="pad-canvas" aria-label="計算紙書寫區"></canvas><span class="pad-resize" title="拖曳調整大小"></span>';
+    const canvasEl = el.querySelector("canvas");
+    let noteTool = "pen", session = null;
+    note.undo = note.undo || [];
+    const draw = () => drawNote(canvasEl, note);
+    // 點到被蓋住的便利貼，就把它拿到最上面（⬆⬇ 按鈕除外）
+    el.addEventListener("pointerdown", (ev) => { if (!ev.target.closest('[data-act="up"],[data-act="down"]')) moveLayer(note, "top"); }, true);
+    el.querySelector(".pad-head").addEventListener("click", (ev) => {
+      const b = ev.target.closest("button"); if (!b) return;
+      const act = b.dataset.act;
+      if (act === "pen" || act === "eraser") { noteTool = act; el.querySelectorAll('[data-act="pen"],[data-act="eraser"]').forEach((x) => x.classList.toggle("active", x === b)); }
+      else if (act === "undo") { if (note.undo.length) { note.strokes = note.undo.pop(); draw(); saveNotes(); } }
+      else if (act === "grid") { note.grid = note.grid === false; el.classList.toggle("grid", note.grid); saveNotes(); }
+      else if (act === "color") { const pal = el.querySelector(".note-palette"); pal.hidden = !pal.hidden; markPalette(); }
+      else if (act === "clear") { if (note.strokes.length) { note.undo.push(clone(note.strokes)); note.strokes = []; draw(); saveNotes(); } }
+      else if (act === "mini") { note.mini = !note.mini; el.classList.toggle("mini", note.mini); b.textContent = note.mini ? "▢" : "—"; if (!note.mini) window.requestAnimationFrame(draw); saveNotes(); }
+      else if (act === "up" || act === "down") moveLayer(note, act === "up" ? 1 : -1);
+      else if (act === "close") {
+        if (note.strokes.length && !window.confirm("要撕掉這張便利貼嗎？上面寫的會不見。")) return;
+        noteState[currentPage] = pageNotes().filter((x) => x !== note); el.remove(); saveNotes();
+      }
+    });
+    const markPalette = () => {
+      el.querySelectorAll("[data-paper]").forEach((d) => d.classList.toggle("selected", Number(d.dataset.paper) === (note.color || 0)));
+      el.querySelectorAll("[data-ink]").forEach((d) => d.classList.toggle("selected", d.dataset.ink === (note.ink || "#202124")));
+    };
+    el.querySelector(".note-palette").addEventListener("click", (ev) => {
+      const d = ev.target.closest(".pal-dot"); if (!d) return;
+      if (d.dataset.paper != null) { el.classList.remove("c" + (note.color || 0)); note.color = Number(d.dataset.paper); el.classList.add("c" + note.color); }
+      if (d.dataset.ink) { note.ink = d.dataset.ink; noteTool = "pen"; el.querySelectorAll('[data-act="pen"],[data-act="eraser"]').forEach((x) => x.classList.toggle("active", x.dataset.act === "pen")); }
+      markPalette(); saveNotes();
+    });
+    const pt = (ev) => { const rr = canvasEl.getBoundingClientRect(); return { x: Math.round((ev.clientX - rr.left) * 10) / 10, y: Math.round((ev.clientY - rr.top) * 10) / 10 }; };
+    const erase = (p) => { const before = note.strokes.length; note.strokes = note.strokes.filter((s) => !s.points.some((q, i) => (i === 0 ? Math.hypot(q.x - p.x, q.y - p.y) : distanceToSegment(p.x, p.y, s.points[i - 1].x, s.points[i - 1].y, q.x, q.y)) < 12)); if (note.strokes.length !== before && session) session.changed = true; };
+    canvasEl.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault(); canvasEl.setPointerCapture(ev.pointerId);
+      session = { before: clone(note.strokes), changed: false };
+      if (noteTool === "pen") { note.strokes.push({ color: note.ink || "#202124", size: 3, points: [pt(ev)] }); session.changed = true; }
+      else erase(pt(ev));
+      draw();
+    });
+    canvasEl.addEventListener("pointermove", (ev) => { if (!session) return; ev.preventDefault(); if (noteTool === "pen") note.strokes[note.strokes.length - 1].points.push(pt(ev)); else erase(pt(ev)); draw(); });
+    const end = () => { if (!session) return; if (session.changed) { note.undo.push(session.before); note.undo = note.undo.slice(-30); } session = null; saveNotes(); };
+    canvasEl.addEventListener("pointerup", end); canvasEl.addEventListener("pointercancel", end);
+    const drag = (handle, resize) => handle.addEventListener("pointerdown", (ev) => {
+      if (!resize && ev.target.closest("button")) return;
+      ev.preventDefault(); handle.setPointerCapture(ev.pointerId);
+      const rr = el.getBoundingClientRect();
+      const st = { x: ev.clientX, y: ev.clientY, l: rr.left, t: rr.top, w: rr.width, h: rr.height };
+      const move = (e) => {
+        if (resize) { el.style.width = Math.max(200, st.w + e.clientX - st.x) + "px"; el.style.height = Math.max(120, st.h + e.clientY - st.y) + "px"; draw(); }
+        else { el.style.left = clamp(st.l + e.clientX - st.x, 0, window.innerWidth - 120) + "px"; el.style.top = clamp(st.t + e.clientY - st.y, 0, window.innerHeight - 50) + "px"; }
+      };
+      const up = () => {
+        handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", up); handle.removeEventListener("pointercancel", up);
+        const b2 = el.getBoundingClientRect();
+        note.rect = { left: Math.round(b2.left), top: Math.round(b2.top), width: Math.round(resize || !note.mini ? b2.width : note.rect.width), height: note.mini ? note.rect.height : Math.round(b2.height) };
+        saveNotes();
+      };
+      handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", up); handle.addEventListener("pointercancel", up);
+    });
+    drag(el.querySelector(".pad-head"), false);
+    drag(el.querySelector(".pad-resize"), true);
+    window.requestAnimationFrame(draw);
+    return el;
+  }
+
+  function drawNote(canvasEl, note) {
+    const rect = canvasEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const ratio = window.devicePixelRatio || 1;
-    padCanvas.width = Math.round(rect.width * ratio);
-    padCanvas.height = Math.round(rect.height * ratio);
-    const ctx = padCanvas.getContext("2d");
+    canvasEl.width = Math.round(rect.width * ratio); canvasEl.height = Math.round(rect.height * ratio);
+    const ctx = canvasEl.getContext("2d");
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, rect.width, rect.height);
-    getPad().strokes.forEach((s) => {
+    note.strokes.forEach((s) => {
       if (!s.points.length) return;
-      ctx.save();
-      ctx.strokeStyle = s.color; ctx.fillStyle = s.color; ctx.lineWidth = s.size; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.save(); ctx.strokeStyle = s.color; ctx.fillStyle = s.color; ctx.lineWidth = s.size; ctx.lineCap = "round"; ctx.lineJoin = "round";
       ctx.beginPath(); ctx.moveTo(s.points[0].x, s.points[0].y);
       s.points.slice(1).forEach((p) => ctx.lineTo(p.x, p.y));
       if (s.points.length === 1) { ctx.arc(s.points[0].x, s.points[0].y, s.size / 2, 0, Math.PI * 2); ctx.fill(); } else ctx.stroke();
@@ -1135,89 +1287,10 @@
     });
   }
 
-  function padPoint(ev) { const r = padCanvas.getBoundingClientRect(); return { x: Math.round((ev.clientX - r.left) * 10) / 10, y: Math.round((ev.clientY - r.top) * 10) / 10 }; }
-
-  function openPad(open) {
-    const show = open == null ? pad.hidden : open;
-    pad.hidden = !show;
-    $("padBtn").setAttribute("aria-pressed", String(show));
-    if (show) {
-      const st = getPad();
-      pad.classList.toggle("grid", st.grid !== false);
-      if (st.rect) { pad.style.left = st.rect.left + "px"; pad.style.top = st.rect.top + "px"; pad.style.width = st.rect.width + "px"; pad.style.height = st.rect.height + "px"; }
-      else if (!pad.dataset.placed) { const w = Math.min(460, window.innerWidth * 0.92); pad.style.left = Math.max(8, window.innerWidth - w - 110) + "px"; pad.style.top = "130px"; }
-      pad.dataset.placed = "1";
-      keepPadOnScreen();
-      window.requestAnimationFrame(renderPad);
-    }
-  }
-
-  function keepPadOnScreen() {
-    const r = pad.getBoundingClientRect();
-    pad.style.left = clamp(r.left, 0, Math.max(0, window.innerWidth - 120)) + "px";
-    pad.style.top = clamp(r.top, 0, Math.max(0, window.innerHeight - 60)) + "px";
-  }
-
-  function rememberPadRect() {
-    const r = pad.getBoundingClientRect();
-    getPad().rect = { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
-    savePads();
-  }
-
   function bindPad() {
-    loadPads();
-    $("padBtn").addEventListener("click", () => openPad());
-    $("padClose").addEventListener("click", () => openPad(false));
-    pad.querySelectorAll("[data-pad-tool]").forEach((b) => b.addEventListener("click", () => {
-      padTool = b.dataset.padTool;
-      pad.querySelectorAll("[data-pad-tool]").forEach((x) => x.classList.toggle("active", x === b));
-    }));
-    $("padGrid").addEventListener("click", () => { const st = getPad(); st.grid = st.grid === false; pad.classList.toggle("grid", st.grid); savePads(); });
-    $("padUndo").addEventListener("click", () => { const st = getPad(); if (st.undo.length) { st.strokes = st.undo.pop(); renderPad(); savePads(); } });
-    $("padClear").addEventListener("click", () => { const st = getPad(); if (!st.strokes.length) return; st.undo.push(clone(st.strokes)); st.strokes = []; renderPad(); savePads(); });
-    padCanvas.addEventListener("pointerdown", (ev) => {
-      ev.preventDefault();
-      padCanvas.setPointerCapture(ev.pointerId);
-      const st = getPad();
-      padSession = { before: clone(st.strokes), changed: false };
-      if (padTool === "pen") { st.strokes.push({ color: penColor === "#f6c945" ? "#202124" : penColor, size: 3, points: [padPoint(ev)] }); padSession.changed = true; }
-      else eraseAt(padPoint(ev));
-      renderPad();
-    });
-    padCanvas.addEventListener("pointermove", (ev) => {
-      if (!padSession) return;
-      ev.preventDefault();
-      const st = getPad();
-      if (padTool === "pen") st.strokes[st.strokes.length - 1].points.push(padPoint(ev)); else eraseAt(padPoint(ev));
-      renderPad();
-    });
-    const end = () => { if (!padSession) return; const st = getPad(); if (padSession.changed) { st.undo.push(padSession.before); st.undo = st.undo.slice(-30); } padSession = null; savePads(); };
-    padCanvas.addEventListener("pointerup", end);
-    padCanvas.addEventListener("pointercancel", end);
-    // 拖曳標題列移動、拖右下角調整大小
-    const drag = (handle, resize) => handle.addEventListener("pointerdown", (ev) => {
-      if (!resize && ev.target.closest("button")) return;
-      ev.preventDefault();
-      handle.setPointerCapture(ev.pointerId);
-      const r = pad.getBoundingClientRect();
-      const start = { x: ev.clientX, y: ev.clientY, l: r.left, t: r.top, w: r.width, h: r.height };
-      const move = (e) => {
-        if (resize) { pad.style.width = Math.max(240, start.w + e.clientX - start.x) + "px"; pad.style.height = Math.max(180, start.h + e.clientY - start.y) + "px"; renderPad(); }
-        else { pad.style.left = clamp(start.l + e.clientX - start.x, 0, window.innerWidth - 120) + "px"; pad.style.top = clamp(start.t + e.clientY - start.y, 0, window.innerHeight - 60) + "px"; }
-      };
-      const up = () => { handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", up); handle.removeEventListener("pointercancel", up); rememberPadRect(); };
-      handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", up); handle.addEventListener("pointercancel", up);
-    });
-    drag(pad.querySelector(".pad-head"), false);
-    drag(pad.querySelector(".pad-resize"), true);
-    window.addEventListener("resize", () => { if (!pad.hidden) { keepPadOnScreen(); renderPad(); } });
-  }
-
-  function eraseAt(p) {
-    const st = getPad();
-    const before = st.strokes.length;
-    st.strokes = st.strokes.filter((s) => !s.points.some((q, i) => (i === 0 ? Math.hypot(q.x - p.x, q.y - p.y) : distanceToSegment(p.x, p.y, s.points[i - 1].x, s.points[i - 1].y, q.x, q.y)) < 12));
-    if (st.strokes.length !== before && padSession) padSession.changed = true;
+    loadNotes();
+    $("padBtn").addEventListener("click", addNote);
+    window.addEventListener("resize", () => renderNotes());
   }
 
   /* ---------- 翻頁 ---------- */
@@ -1236,7 +1309,7 @@
     renderPageScore();
     viewport.scrollTop = 0;
     viewport.scrollLeft = 0;
-    if (pad && !pad.hidden) openPad(true);
+    renderNotes();
   }
 
   /* ---------- 作答紀錄 ---------- */
@@ -1437,7 +1510,7 @@
     else if (key === "h") setTool("highlighter");
     else if (key === "e") setTool("eraser");
     else if (key === "t") setToolsOpen(!toolsOpen);
-    else if (key === "c") openPad();
+    else if (key === "c") addNote();
     else if (key === "escape") { hideChoicePop(); closeMenu(); setToolsOpen(false); stopSpeaking(); }
     else if ((key === "delete" || key === "backspace") && tool === "edit") { event.preventDefault(); deleteSelectedZone(); }
     else if (event.key === "ArrowLeft") { event.preventDefault(); goToPage(currentPage - 1); }

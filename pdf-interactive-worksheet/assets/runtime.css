@@ -277,16 +277,30 @@ body { font-size: 17px; }
   .tool-panel[aria-expanded="true"] { max-height: 45vh; max-width: none !important; }
 }
 
-/* 計算紙（小白板） */
-.scratch-pad { position: fixed; z-index: 55; left: 50%; top: 120px; width: min(460px, 92vw); height: min(360px, 60vh); min-width: 240px; min-height: 180px; display: flex; flex-direction: column; background: #fffef6; border: 2px solid #e2c044; border-radius: 14px; box-shadow: 0 10px 30px #0003; overflow: hidden; touch-action: none; }
-.scratch-pad[hidden] { display: none; }
-.pad-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; background: #fff3bf; cursor: move; user-select: none; touch-action: none; }
-.pad-title { font-weight: 700; margin-right: auto; font-size: 17px; }
-.pad-head button { min-height: 40px; min-width: 40px; padding: 2px 8px; border: 1px solid #e2c044; border-radius: 10px; background: #fff; font: inherit; font-size: 15px; cursor: pointer; }
+/* 便利貼計算紙：可以貼很多張 */
+.note-layer { position: fixed; inset: 0; z-index: 55; pointer-events: none; }
+.sticky-note { --note: #fff3bf; --note-edge: #e2c044; --paper: #fffef6; position: absolute; width: 360px; height: 300px; min-width: 200px; min-height: 120px; display: flex; flex-direction: column; background: var(--paper); border: 2px solid var(--note-edge); border-radius: 12px; box-shadow: 0 8px 24px #0003; overflow: hidden; pointer-events: auto; touch-action: none; }
+.sticky-note.c1 { --note: #ffd6e7; --note-edge: #f08bb4; --paper: #fff7fb; }
+.sticky-note.c2 { --note: #d6ecff; --note-edge: #7fb4ec; --paper: #f6fbff; }
+.sticky-note.c3 { --note: #d9f5d6; --note-edge: #86cc7c; --paper: #f8fff6; }
+.sticky-note.c4 { --note: #ffe2c4; --note-edge: #f0a35e; --paper: #fffaf4; }
+.sticky-note.c5 { --note: #ece0ff; --note-edge: #a98be6; --paper: #fbf8ff; }
+.note-palette { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; background: #fff; border-bottom: 1px solid var(--note-edge); font-size: 14px; }
+.note-palette[hidden] { display: none; }
+.note-palette span { color: var(--muted); margin-left: 4px; }
+.pal-dot { width: 32px; height: 32px; border-radius: 50%; border: 2px solid #0002; cursor: pointer; padding: 0; }
+.pal-dot.selected { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.sticky-note.mini .note-palette { display: none; }
+.sticky-note.mini { height: auto !important; min-height: 0; }
+.sticky-note.mini .pad-canvas, .sticky-note.mini .pad-resize, .sticky-note.mini .pad-tools { display: none; }
+.pad-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 6px; background: var(--note); cursor: move; user-select: none; touch-action: none; }
+.pad-title { font-weight: 700; margin-right: auto; font-size: 16px; padding-left: 2px; }
+.pad-tools { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
+.pad-head button { min-height: 38px; min-width: 38px; padding: 2px 7px; border: 1px solid var(--note-edge); border-radius: 9px; background: #fff; font: inherit; font-size: 14px; cursor: pointer; }
 .pad-head button.active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
-.pad-close { background: #fff !important; }
-.pad-canvas { flex: 1; width: 100%; min-height: 0; display: block; touch-action: none; cursor: crosshair; background-color: #fffef6; }
-.scratch-pad.grid .pad-canvas { background-image: linear-gradient(#d9e3f0 1px, transparent 1px), linear-gradient(90deg, #d9e3f0 1px, transparent 1px); background-size: 28px 28px; }
-.pad-resize { position: absolute; right: 0; bottom: 0; width: 26px; height: 26px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, #e2c044 50%); touch-action: none; }
-#padBtn[aria-pressed="true"] { background: #fff3bf; border-color: #e2c044; }
-@media print { .scratch-pad { display: none !important; } }
+.pad-canvas { flex: 1; width: 100%; min-height: 0; display: block; touch-action: none; cursor: crosshair; background-color: var(--paper); }
+.sticky-note.grid .pad-canvas { background-image: linear-gradient(#d9e3f0 1px, transparent 1px), linear-gradient(90deg, #d9e3f0 1px, transparent 1px); background-size: 28px 28px; }
+.pad-resize { position: absolute; right: 0; bottom: 0; width: 26px; height: 26px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, var(--note-edge) 50%); touch-action: none; }
+#padBtn .note-count { position: absolute; top: 2px; right: 4px; min-width: 18px; padding: 0 4px; border-radius: 9px; background: #e2a400; color: #fff; font-size: 12px; line-height: 18px; }
+#padBtn { position: relative; }
+@media print { .note-layer { display: none !important; } }
