@@ -61,6 +61,7 @@ __LOGO_HTML__    </header>
           <button data-tool="pen" type="button" class="rail-btn" aria-pressed="false" title="畫筆（P）"><span class="ri">✏️</span>畫筆</button>
           <button data-tool="highlighter" type="button" class="rail-btn" aria-pressed="false" title="螢光筆（H）"><span class="ri">🖍️</span>螢光筆</button>
           <button data-tool="eraser" type="button" class="rail-btn" aria-pressed="false" title="橡皮擦（E）"><span class="ri">🧽</span>擦掉</button>
+          <button id="padBtn" type="button" class="rail-btn" aria-pressed="false" title="打開計算紙（C）"><span class="ri">📝</span>計算紙</button>
           <button id="undoInk" type="button" class="rail-btn" title="復原（Ctrl＋Z）"><span class="ri">↶</span>復原</button>
           <button id="toolToggle" type="button" class="rail-btn tool-toggle" aria-expanded="false" title="設定（T）"><span class="ri">⚙️</span>設定</button>
           <span id="toolStatus" class="sr-only" aria-live="polite">作答</span>
@@ -110,14 +111,27 @@ __LOGO_HTML__    </header>
         <details class="help">
           <summary>❓ 怎麼使用</summary>
           <div class="help-grid">
-            <div><b>✏️ 學生</b><br>1. 按「🔊 唸給我聽」聽題目，也可以點題目只聽一題。<br>2. 在框框裡寫答案：打字、點詞語，或點選項畫圈。<br>3. 寫完按「✔ 對答案」。綠色是答對，橘色再想想，改好再按一次。<br>4. 要畫線、算算看，用右邊的「✏️ 畫筆」。</div>
-            <div><b>👩‍🏫 老師</b><br>「☰ 更多 → 老師講解」切換模式，點答案位置顯示答案；畫筆收合後仍可使用。<br>答案框沒對準：「⚙️ 設定 → 校正位置」拖曳調整，再按「下載新版」。<br>快捷鍵：V 作答、S 點讀、P 畫筆、H 螢光筆、E 橡皮擦、T 設定、←／→ 翻頁、Ctrl＋Z 復原。</div>
+            <div><b>✏️ 學生</b><br>1. 按「🔊 唸給我聽」聽題目，也可以點題目只聽一題。<br>2. 在框框裡寫答案：打字、點詞語，或點選項畫圈。<br>3. 寫完按「✔ 對答案」。綠色是答對，橘色再想想，改好再按一次。<br>4. 要畫線，用右邊的「✏️ 畫筆」；要算算看，按「📝 計算紙」打開一張可以移動的空白紙。</div>
+            <div><b>👩‍🏫 老師</b><br>「☰ 更多 → 老師講解」切換模式，點答案位置顯示答案；畫筆收合後仍可使用。<br>答案框沒對準：「⚙️ 設定 → 校正位置」拖曳調整，再按「下載新版」。<br>快捷鍵：V 作答、S 點讀、C 計算紙、P 畫筆、H 螢光筆、E 橡皮擦、T 設定、←／→ 翻頁、Ctrl＋Z 復原。</div>
           </div>
           <div class="help-note">版本 __VERSION__。作答、筆跡與紀錄只存在這台裝置的瀏覽器，不會上傳。</div>
         </details>
       </main>
     </div>
   </div>
+  <section id="scratchPad" class="scratch-pad" aria-label="計算紙" hidden>
+    <header class="pad-head" title="按住這裡可以移動">
+      <span class="pad-title">📝 計算紙</span>
+      <button type="button" data-pad-tool="pen" class="active" title="寫">✏️ 寫</button>
+      <button type="button" data-pad-tool="eraser" title="擦掉">🧽 擦</button>
+      <button type="button" id="padUndo" title="復原">↶</button>
+      <button type="button" id="padGrid" title="切換格線">▦ 格線</button>
+      <button type="button" id="padClear" title="全部擦掉">🗑</button>
+      <button type="button" id="padClose" class="pad-close" title="關閉（寫的內容會留著）">✖</button>
+    </header>
+    <canvas id="padCanvas" class="pad-canvas" aria-label="計算紙書寫區"></canvas>
+    <span class="pad-resize" title="拖曳調整大小"></span>
+  </section>
   <div id="choicePop" class="choice-pop" role="listbox" aria-label="選擇詞語" hidden></div>
   <dialog id="recordDialog" class="record-dialog">
     <h2>作答紀錄</h2>

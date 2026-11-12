@@ -276,3 +276,17 @@ body { font-size: 17px; }
   .topbar { gap: 6px; }
   .tool-panel[aria-expanded="true"] { max-height: 45vh; max-width: none !important; }
 }
+
+/* 計算紙（小白板） */
+.scratch-pad { position: fixed; z-index: 55; left: 50%; top: 120px; width: min(460px, 92vw); height: min(360px, 60vh); min-width: 240px; min-height: 180px; display: flex; flex-direction: column; background: #fffef6; border: 2px solid #e2c044; border-radius: 14px; box-shadow: 0 10px 30px #0003; overflow: hidden; touch-action: none; }
+.scratch-pad[hidden] { display: none; }
+.pad-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; background: #fff3bf; cursor: move; user-select: none; touch-action: none; }
+.pad-title { font-weight: 700; margin-right: auto; font-size: 17px; }
+.pad-head button { min-height: 40px; min-width: 40px; padding: 2px 8px; border: 1px solid #e2c044; border-radius: 10px; background: #fff; font: inherit; font-size: 15px; cursor: pointer; }
+.pad-head button.active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+.pad-close { background: #fff !important; }
+.pad-canvas { flex: 1; width: 100%; min-height: 0; display: block; touch-action: none; cursor: crosshair; background-color: #fffef6; }
+.scratch-pad.grid .pad-canvas { background-image: linear-gradient(#d9e3f0 1px, transparent 1px), linear-gradient(90deg, #d9e3f0 1px, transparent 1px); background-size: 28px 28px; }
+.pad-resize { position: absolute; right: 0; bottom: 0; width: 26px; height: 26px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, #e2c044 50%); touch-action: none; }
+#padBtn[aria-pressed="true"] { background: #fff3bf; border-color: #e2c044; }
+@media print { .scratch-pad { display: none !important; } }
