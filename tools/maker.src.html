@@ -43,7 +43,7 @@ footer{max-width:1100px;margin:0 auto;padding:8px 16px 30px;color:var(--muted);f
 <body>
 <header>
   <img src="__LOGO__" alt="特工365">
-  <div><h1>PDF 互動學習單製作頁</h1><p>把 PDF 學習單變成能作答、對答案、語音報讀、畫筆書寫的互動網頁。檔案只在你的電腦處理，不會上傳。</p></div>
+  <div><h1>PDF 互動學習單製作頁</h1><p>把 PDF 學習單變成能點答案講解（或學生作答、對答案）、語音報讀、畫筆書寫的互動網頁。檔案只在你的電腦處理，不會上傳。</p></div>
 </header>
 <main>
   <section class="card">
@@ -63,7 +63,7 @@ footer{max-width:1100px;margin:0 auto;padding:8px 16px 30px;color:var(--muted);f
     <div class="row">
       <div><label for="title">學習單標題</label><input id="title" type="text" placeholder="預設用 PDF 檔名"></div>
       <div><label for="sourceUrl">改編自（網址，可留空）</label><input id="sourceUrl" type="url" placeholder="https://"></div>
-      <div><label for="mode">開啟時的模式</label><select id="mode"><option value="student">學生作答</option><option value="teacher">老師講解</option></select></div>
+      <div><label for="mode">樣式</label><select id="mode"><option value="reveal">點答案版（老師投影，點空格出答案）</option><option value="student">學生作答版（打字作答、對答案）</option><option value="teacher">學生作答版，開啟時老師講解</option></select></div>
       <div><label for="pin">老師模式密碼（可留空）</label><input id="pin" type="text" placeholder="防學生誤按，非加密"></div>
       <div><label for="quality">頁面清晰度</label><select id="quality"><option value="2.2">標準（建議）</option><option value="3">高（檔案較大）</option><option value="1.6">精簡（檔案較小）</option></select></div>
       <div><label><input id="autoRead" type="checkbox" checked> 沒有朗讀區的頁面，自動用 PDF 文字建立</label></div>
@@ -235,8 +235,10 @@ footer{max-width:1100px;margin:0 auto;padding:8px 16px 30px;color:var(--muted);f
         sourceUrl: $("sourceUrl").value.trim() || m.sourceUrl || "", pageCount: pages.length, pages,
         answers: m.answers, reads: m.reads.concat(autoReads), sections: m.sections || [],
         storageKey: "pdf-interactive-worksheet:" + (await sha(pdfBytes)) + ":" + version + ":" + pages.length,
-        defaultMode: $("mode").value
+        defaultMode: $("mode").value === "reveal" ? "teacher" : $("mode").value
       };
+      if ($("mode").value === "reveal") { builtData.revealOnly = true; builtData.defaultZoom = m.defaultZoom || "fit"; }
+      else if (m.defaultZoom) builtData.defaultZoom = m.defaultZoom;
       if ($("pin").value.trim()) builtData.teacherPin = $("pin").value.trim();
       builtHtml = makeHtml(builtData);
       const frame = $("preview");

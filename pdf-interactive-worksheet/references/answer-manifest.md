@@ -21,7 +21,10 @@ UTF-8 JSON 物件。座標一律是頁面比例 `0–1`，原點在頁面左上�
 | `version` | 否 | 預設 `v1` |
 | `pages` | 是 | 必須等於 PDF 頁數 |
 | `sourceUrl` | 否 | 顯示成「改編自：網址」 |
-| `defaultMode` | 否 | `student`（預設）或 `teacher` |
+| `style` | 否 | `reveal`（預設，點答案版）或 `student`（學生作答＋對答案的舊版）；CLI `--style` 優先 |
+| `revealOnly` | 否 | `true`＝點答案版（等同 `style:"reveal"`）；`false`＝學生作答版 |
+| `defaultZoom` | 否 | `fit`（整頁，點答案版預設）或 `width`（頁寬） |
+| `defaultMode` | 否 | `student` 或 `teacher`；點答案版固定為 `teacher` |
 | `teacherPin` | 否 | 切到老師模式要輸入的密碼（防誤按，不是加密） |
 | `sections` | 否 | `[{"label":"第 1 課","page":0}]` |
 
@@ -99,6 +102,12 @@ UTF-8 JSON 物件。座標一律是頁面比例 `0–1`，原點在頁面左上�
 ### 其他欄位
 
 - `"student": false`：這格只在老師模式出現（例如畫圖題的示範答案）。
+- `"work": true`：算式格（搭配 `kind:"multiline"`、`"student": false`），老師模式點了才出現，例：`{"id":"p1-q1-work","page":0,"kind":"multiline","student":false,"work":true,"answer":"8×3.14＝25.12",…}`。
+
+### 點答案版的寫法慣例
+
+- 應用題答案格寫「答：25.12 公分」，算式另開一格 `work`。
+- 選擇題：在（　）放一格 `text`、`"student": false`、`answer` 寫選項編號（如「④」），選項本身照常用 `option`＋`correct`，顯示時會圈出正確選項。
 
 ## reads：朗讀區
 
@@ -109,6 +118,8 @@ UTF-8 JSON 物件。座標一律是頁面比例 `0–1`，原點在頁面左上�
 - 框住整題（題幹＋選項），`text` 寫唸起來自然的句子。
 - 數學用台灣唸法寫成口語：乘以、除以、等於、三餘二、四分之三、二又四分之三、二比三、百分之八十、一百零五、兩公尺、三點一四、平方公分；空格寫「空格」或「多少」。完整對照見 `taiwan-math-reading.md`。
 - 可加 `order` 指定朗讀順序，否則由上而下、由左而右。
+- 點答案版：老師按上方「🔇 報讀：關」切成「🔊 報讀：開」後，點題目文字才唸。`"icon":"inside"` 只在 `data.readIcons` 開啟時才會顯示小喇叭（預設不顯示）。
+- 朗讀時數字自動轉台灣唸法：3.14 三點一四、105 一百零五、200 兩百、2000 兩千、3/4 四分之三、17÷5＝3…2 三餘二、2 公尺 兩公尺。
 - 某頁完全沒有 reads 時，建置器會用 PDF 文字層自動建立（`--no-auto-read` 可關閉）。
 
 ## 常見錯誤

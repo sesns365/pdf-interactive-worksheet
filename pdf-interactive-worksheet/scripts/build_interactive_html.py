@@ -294,7 +294,8 @@ def fill_shell(shell: str, values: dict[str, str]) -> str:
 def build_document(source: Path, manifest_path: Path | None, output: Path, dpi: int, version: str | None, *,
                    auto_read: bool = True, image_format: str = "png", embed_font: bool = True, font_file: Path | None = None,
                    online_font: bool = False, mode: str | None = None, teacher_pin: str | None = None,
-                   source_url: str | None = None, preview_dir: Path | None = None, logo: bool = False) -> dict[str, Any]:
+                   source_url: str | None = None, preview_dir: Path | None = None, logo: bool = False,
+                   style: str | None = None) -> dict[str, Any]:
     pages, blocks = render_source(source, dpi, image_format)
     manifest = read_manifest(manifest_path, len(pages), source.name, version)
     auto_count = add_auto_reads(manifest, blocks) if auto_read else 0
@@ -306,6 +307,14 @@ def build_document(source: Path, manifest_path: Path | None, output: Path, dpi: 
         "sections": manifest.get("sections", []), "storageKey": storage_key,
         "defaultMode": mode or manifest.get("defaultMode") or "student",
     }
+    # 版本樣式：reveal（點答案版，預設）＝老師點空格出答案、整頁顯示、報讀開關；student＝學生作答＋對答案。
+    style = style or manifest.get("style") or ("student" if manifest.get("revealOnly") is False else "reveal")
+    if style == "reveal":
+        document_data["revealOnly"] = True
+        document_data["defaultMode"] = "teacher"
+        document_data["defaultZoom"] = str(manifest.get("defaultZoom") or "fit")
+    elif manifest.get("defaultZoom"):
+        document_data["defaultZoom"] = str(manifest["defaultZoom"])
     pin = teacher_pin or manifest.get("teacherPin")
     if pin:
         document_data["teacherPin"] = str(pin)
@@ -444,7 +453,8 @@ def main() -> int:
     parser.add_argument("--no-font", action="store_true", help="不嵌入芫荽字型子集")
     parser.add_argument("--font-file", type=Path, help="指定芫荽 TTF 路徑（離線環境使用）")
     parser.add_argument("--online-font", action="store_true", help="無法嵌入字型時，改由 Google Fonts 線上載入芫荽")
-    parser.add_argument("--mode", choices=["student", "teacher"], help="開啟時的預設模式，預設 student")
+    parser.add_argument("--style", choices=["reveal", "student"], help="reveal＝點答案版（預設：點空格出答案、整頁顯示、報讀開關）；student＝學生作答＋對答案版")
+    parser.add_argument("--mode", choices=["student", "teacher"], help="（student 版用）開啟時的預設模式，預設 student")
     parser.add_argument("--teacher-pin", help="切換到老師模式要輸入的密碼（防學生誤按，非加密）")
     parser.add_argument("--source-url", help="教材出處網址，顯示為「改編自：網址」")
     parser.add_argument("--logo", action="store_true", help="在頁首右上角加上特工365 logo（預設不加）")
@@ -481,7 +491,8 @@ def main() -> int:
                                 auto_read=not args.no_auto_read, image_format="jpeg" if args.jpeg else "png",
                                 embed_font=not args.no_font, font_file=args.font_file, online_font=args.online_font,
                                 mode=args.mode, teacher_pin=args.teacher_pin, source_url=args.source_url,
-                                preview_dir=args.preview_dir.resolve() if args.preview_dir else None, logo=args.logo)
+                                preview_dir=args.preview_dir.resolve() if args.preview_dir else None, logo=args.logo,
+                                style=args.style)
     except (ValueError, OSError) as exc:
         print(f"建置失敗：{exc}", file=sys.stderr)
         return 2
