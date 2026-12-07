@@ -277,7 +277,7 @@ body { font-size: 17px; }
   .tool-panel[aria-expanded="true"] { max-height: 45vh; max-width: none !important; }
 }
 
-/* 便利貼計算紙：可以貼很多張 */
+/* 便利貼：可以貼很多張 */
 .note-layer { position: fixed; inset: 0; z-index: 55; pointer-events: none; }
 .sticky-note { --note: #fff3bf; --note-edge: #e2c044; --paper: #fffef6; position: absolute; width: 360px; height: 300px; min-width: 200px; min-height: 120px; display: flex; flex-direction: column; background: var(--paper); border: 2px solid var(--note-edge); border-radius: 12px; box-shadow: 0 8px 24px #0003; overflow: hidden; pointer-events: auto; touch-action: none; }
 .sticky-note.c1 { --note: #ffd6e7; --note-edge: #f08bb4; --paper: #fff7fb; }
@@ -304,3 +304,77 @@ body { font-size: 17px; }
 #padBtn .note-count { position: absolute; top: 2px; right: 4px; min-width: 18px; padding: 0 4px; border-radius: 9px; background: #e2a400; color: #fff; font-size: 12px; line-height: 18px; }
 #padBtn { position: relative; }
 @media print { .note-layer { display: none !important; } }
+
+/* ===== v2：答案呈現與畫筆面板（參考離線互動版） ===== */
+#app[data-mode="teacher"] .answer-zone { color: #b53332; font-family: Arial, "Microsoft JhengHei", "Noto Sans TC", sans-serif; font-weight: 600; text-shadow: none; line-height: 1.35; }
+#app[data-mode="teacher"] .answer-zone.answer-hidden { opacity: 1; }
+#app[data-mode="teacher"] .answer-layer.answers-interactive .answer-zone:hover,
+#app[data-mode="teacher"] .answer-layer.answers-interactive .answer-zone:focus-visible { outline: 1px dashed #729abc; outline-offset: 1px; background: transparent; }
+#app[data-mode="teacher"] .answer-zone.hint-visible:not(.answer-visible) { opacity: 1; outline: 1px dashed #7b9fb6aa; outline-offset: 1px; }
+#app[data-mode="teacher"] .answer-zone .circle-mark { width: 100%; height: 100%; border-width: 1.6px; }
+#app[data-mode="teacher"] .answer-zone.work-zone { justify-content: flex-start; align-items: flex-start; font-weight: 600; }
+#app[data-mode="teacher"] .answer-zone.work-zone span { text-align: left !important; white-space: pre !important; }
+.ink-pop { position: fixed; z-index: 60; top: 74px; right: calc(var(--toolbar-size, 84px) + 12px); width: 232px; background: #fff; border: 1px solid #c7d2dc; border-radius: 12px; box-shadow: 0 6px 25px #263d5227; padding: 10px 12px; font-size: 15px; }
+.ink-pop[hidden] { display: none; }
+#toolPanel[data-position="left"] ~ .ink-pop, .ink-pop.pos-left { right: auto; left: calc(var(--toolbar-size, 84px) + 12px); }
+.ink-pop.pos-top { top: calc(var(--toolbar-size, 84px) + 70px); }
+.ink-pop.pos-bottom { top: auto; bottom: calc(var(--toolbar-size, 84px) + 16px); right: 16px; }
+.ink-pop-title { font-weight: 700; color: #32556a; margin-bottom: 6px; }
+.ink-swatches { display: flex; justify-content: space-between; margin: 4px 0 10px; }
+.ink-swatch { width: 30px !important; min-width: 30px !important; height: 30px !important; min-height: 30px !important; padding: 0 !important; border-radius: 50% !important; background: var(--sw) !important; border: 2px solid #fff !important; box-shadow: 0 0 0 1px #b8c3cd; cursor: pointer; }
+.ink-swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px #32556a; }
+.ink-swatch[hidden] { display: none; }
+.ink-size { display: flex; align-items: center; gap: 8px; color: #647180; margin-bottom: 8px; }
+.ink-size input { flex: 1; min-width: 0; accent-color: #32556a; }
+.ink-size output { min-width: 22px; text-align: right; }
+.ink-actions { display: flex; gap: 4px; border-top: 1px solid #e5eaf0; padding-top: 8px; }
+.ink-actions button { flex: 1; min-height: 46px; font-size: 15px; border: 1px solid #d4dce4; border-radius: 8px; background: #f8fafc; cursor: pointer; }
+.ink-actions button:disabled { opacity: .35; cursor: default; }
+@media print { .ink-pop { display: none !important; } }
+
+/* 只點答案版：不顯示學生作答、對答案、模式切換 */
+#app.reveal-only .student-only, #app.reveal-only #modeStudent, #app.reveal-only #modeTeacher { display: none !important; }
+#topFit[aria-pressed="true"], #topWidth[aria-pressed="true"] { background: #dce8f3; color: #194e77; border-color: #9db8cf; }
+
+#app[data-mode="teacher"] .answer-zone:not(.work-zone) > span { white-space: nowrap; }
+
+/* ===== v4：面板關閉、朗讀小圖示、精簡工具列 ===== */
+.ink-pop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.ink-pop-head .ink-pop-title { margin: 0; }
+.ink-pop-close { width: 36px; height: 36px; min-width: 36px; border: 0; border-radius: 50%; background: transparent; color: #647180; font-size: 18px; cursor: pointer; }
+.ink-pop-close:hover { background: #eef2f5; color: #263343; }
+.read-layer { --read-icon: clamp(16px, calc(var(--page-w) * 0.032), 30px); }
+.read-icon { position: absolute; width: var(--read-icon); height: var(--read-icon); padding: 0; border: 0; border-radius: 50%; background: transparent; font-size: calc(var(--read-icon) * 0.62); line-height: var(--read-icon); opacity: .3; filter: grayscale(1); cursor: pointer; pointer-events: auto; }
+.read-icon:hover, .read-icon:focus-visible { opacity: 1; filter: none; background: #fff7d6; }
+.read-zone.reading + .read-icon { opacity: 1; filter: none; }
+#app.reveal-only [data-tool="read"], #app.reveal-only .display-row { display: none !important; }
+/* 精簡工具列 */
+#app.reveal-only { --toolbar-size: 62px; }
+#app.reveal-only .topbar { flex-wrap: nowrap; gap: 6px; padding: 4px 8px; }
+#app.reveal-only .brand { flex: 1 1 120px; }
+#app.reveal-only .title { font-size: 16px; }
+#app.reveal-only .version { display: none; }
+#app.reveal-only .nav-group { gap: 4px; }
+#app.reveal-only .nav-group button, #app.reveal-only .more-wrap > button { min-height: 36px; min-width: 36px; padding: 3px 9px; font-size: 15px; border-radius: 9px; }
+#app.reveal-only .page-pill { font-size: 15px; }
+#app.reveal-only .page-input { width: 46px; min-height: 34px; font-size: 15px; }
+#app.reveal-only .rail-btn { min-width: 50px; min-height: 48px; font-size: 12px; border-radius: 10px; }
+#app.reveal-only .rail-btn .ri { font-size: 19px; }
+#app.reveal-only .tool-head.rail { gap: 4px; }
+#app.reveal-only .tool-panel { padding: 5px; }
+#app.reveal-only .viewport { padding: 8px; }
+@media (max-width: 1100px) { #app.reveal-only .btn-text { display: none; } #app.reveal-only .brand { display: none; } }
+@media (max-width: 860px) { #app.reveal-only .topbar { flex-wrap: wrap; } }
+#app.reveal-only ~ .ink-pop, #app.reveal-only .ink-pop { top: 56px; }
+
+/* v5：報讀開關 */
+.read-toggle { display: none; }
+#app.reveal-only .read-toggle { display: inline-flex; align-items: center; }
+#app.reveal-only #readPage { display: none !important; }
+#app.reveal-only .read-toggle[aria-pressed="true"] { background: #fff1b8 !important; border-color: #e0a800 !important; font-weight: 700; }
+#app.reveal-only .read-layer.read-interactive .read-zone:hover { background: #ffe58a40; outline: 1px dashed #d4a400; }
+
+/* v6：灰色邊也能寫、拿掉怎麼使用 */
+.drawing-canvas { position: fixed !important; inset: auto; z-index: 15 !important; }
+body.reveal-only .help { display: none !important; }
+@media print { .drawing-canvas { display: none !important; } }

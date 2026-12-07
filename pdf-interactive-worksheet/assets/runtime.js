@@ -25,7 +25,7 @@
   const pageScore = $("pageScore");
   const pageCount = Number(data.pageCount || (data.pages || []).length || 1);
   const storageKey = String(data.storageKey || "offline-interactive-worksheet");
-  const colors = ["#c51f2d", "#276ef1", "#16803c", "#202124", "#7b3f98", "#f08c00", "#f6c945", "#69b7ff", "#8ee07a"];
+  const colors = ["#b53332", "#246bb2", "#168461", "#353c45", "#efa920", "#9756b6"];
   const toolNames = { v: "作答", read: "報讀", pen: "畫筆", highlighter: "螢光筆", eraser: "橡皮擦", edit: "校正" };
   const toolIcons = { v: "V", read: "S", pen: "P", highlighter: "H", eraser: "E", edit: "✥" };
   const GRADED_KINDS = ["text", "multiline", "fraction", "check", "circle"];
@@ -39,19 +39,21 @@
   });
 
   const pageStates = Array.from({ length: pageCount }, () => newPageState());
-  let mode = data.defaultMode === "teacher" ? "teacher" : "student";
+  const REVEAL_ONLY = data.revealOnly === true;
+  let mode = (REVEAL_ONLY || data.defaultMode === "teacher") ? "teacher" : "student";
   let currentPage = 0;
   let tool = "v";
   let toolbarPosition = "right";
   let toolsOpen = false;
   let hintVisible = false;
-  let zoomMode = "width";
+  let zoomMode = data.defaultZoom === "fit" ? "fit" : "width";
   const MAX_PAGE_WIDTH = 1000; // 「放大到頁寬」時頁面最寬 1000px，避免大螢幕上字太大、要一直捲動
   let zoomFactor = 1;
-  let penColor = "#c51f2d";
-  let highlighterColor = "#f6c945";
+  let penColor = "#b53332";
+  let highlighterColor = "#efa920";
   let penSize = 4;
-  let highlighterSize = 18;
+  let highlighterSize = 19;
+  let eraserSize = 17;
   let toastTimer = null;
   let drawSession = null;
   let records = [];
@@ -82,7 +84,7 @@
       version: data.version || "v1",
       pageCount,
       pages: pageStates.map((p) => ({ visible: p.visible, strokes: p.strokes, undo: p.undo.slice(-30), redo: p.redo.slice(-30), responses: p.responses, results: p.results, attempts: p.attempts })),
-      toolbarPosition, tool: tool === "edit" ? "v" : tool, mode, penColor, highlighterColor, penSize, highlighterSize, fontKai, answerScaleIndex
+      toolbarPosition, tool: tool === "edit" ? "v" : tool, mode, penColor, highlighterColor, penSize, highlighterSize, eraserSize, fontKai, answerScaleIndex
     };
     if (!safeStorageSet(storageKey, JSON.stringify(payload))) {
       if (!saveState.warned) {
@@ -113,9 +115,10 @@
           if (colors.includes(saved.highlighterColor)) highlighterColor = saved.highlighterColor;
           if (Number.isFinite(saved.penSize)) penSize = saved.penSize;
           if (Number.isFinite(saved.highlighterSize)) highlighterSize = saved.highlighterSize;
+          if (Number.isFinite(saved.eraserSize)) eraserSize = saved.eraserSize;
           if (["right", "left", "top", "bottom"].includes(saved.toolbarPosition)) toolbarPosition = saved.toolbarPosition;
           if (["v", "read", "pen", "highlighter", "eraser"].includes(saved.tool)) tool = saved.tool;
-          if (saved.mode === "student" || (saved.mode === "teacher" && !data.teacherPin)) mode = saved.mode;
+          if (!REVEAL_ONLY && (saved.mode === "student" || (saved.mode === "teacher" && !data.teacherPin))) mode = saved.mode;
           fontKai = Boolean(saved.fontKai);
           if (Number.isFinite(saved.answerScaleIndex)) answerScaleIndex = clamp(saved.answerScaleIndex, 0, answerScales.length - 1);
         }
@@ -161,6 +164,7 @@
     app.dataset.toolbar = position;
     toolPanel.dataset.position = position;
     if (remember !== false) safeStorageSet(storageKey + ":toolbar", position);
+    refreshControls();
     window.requestAnimationFrame(applyScale);
   }
 
@@ -196,6 +200,7 @@
 
   function setTool(nextTool) {
     if (!toolNames[nextTool]) return;
+    inkPopClosed = false;
     if (nextTool === "edit" && mode !== "teacher") return;
     tool = nextTool;
     const vName = mode === "teacher" ? "點答案" : "作答";
@@ -209,15 +214,26 @@
     answerMode.classList.toggle("active", tool === "v");
     canvas.classList.toggle("drawing-active", ["pen", "highlighter", "eraser"].includes(tool));
     answerLayer.classList.toggle("answers-interactive", tool === "v" || tool === "edit");
+    refreshControls();
     updateReadInteractivity();
     if (tool !== "edit") selectedZoneId = null;
     renderAnswers();
     saveState();
   }
 
+  let readOn = false;
+  function setReadOn(on) {
+    readOn = Boolean(on);
+    const b = $("readToggle");
+    b.setAttribute("aria-pressed", String(readOn));
+    b.textContent = readOn ? "🔊 報讀：開" : "🔇 報讀：關";
+    if (!readOn) stopSpeaking();
+    updateReadInteractivity();
+    showToast(readOn ? "報讀已開啟：點題目文字就會唸出來。" : "報讀已關閉。", 2200);
+  }
   function updateReadInteractivity() {
     const tapRead = $("readOnTap") && $("readOnTap").checked;
-    readLayer.classList.toggle("read-interactive", tool === "read" || (mode === "student" && tool === "v" && tapRead));
+    readLayer.classList.toggle("read-interactive", tool === "read" || (mode === "student" && tool === "v" && tapRead) || (REVEAL_ONLY && readOn && tool === "v"));
   }
 
   function setZoomMode(m) {
@@ -225,6 +241,8 @@
     zoomMode = m;
     $("fitZoom").classList.toggle("active", m === "fit");
     $("widthZoom").classList.toggle("active", m === "width");
+    $("topFit").setAttribute("aria-pressed", String(m === "fit"));
+    $("topWidth").setAttribute("aria-pressed", String(m === "width"));
     applyScale();
   }
 
@@ -233,6 +251,8 @@
     const currentScale = calculateScale(zoomMode);
     zoomFactor = clamp((currentScale / fitScale) * (direction > 0 ? 1.15 : 1 / 1.15), 0.2, 5);
     zoomMode = "custom";
+    $("topFit").setAttribute("aria-pressed", "false");
+    $("topWidth").setAttribute("aria-pressed", "false");
     $("fitZoom").classList.remove("active");
     $("widthZoom").classList.remove("active");
     applyScale();
@@ -262,6 +282,12 @@
   }
 
   function resizeCanvas() {
+    if (canvas.parentNode !== app) app.appendChild(canvas);
+    const vr = viewport.getBoundingClientRect();
+    canvas.style.left = vr.left + "px";
+    canvas.style.top = vr.top + "px";
+    canvas.style.width = Math.max(1, viewport.clientWidth) + "px";
+    canvas.style.height = Math.max(1, viewport.clientHeight) + "px";
     const rect = canvas.getBoundingClientRect();
     const ratio = window.devicePixelRatio || 1;
     canvas.width = Math.max(1, Math.round(rect.width * ratio));
@@ -319,6 +345,48 @@
     ["m", "公尺"], ["g", "公克"], ["L", "公升"], ["ℓ", "公升"], ["t", "公噸"]
   ];
   const D = "(\\d+(?:\\.\\d+)?)";
+  function intToZh(numStr) {
+    const DIG = "零一二三四五六七八九";
+    const n = String(numStr).replace(/^0+(?=\d)/, "");
+    if (n.length > 16) return n.split("").map((d) => DIG[d]).join("");
+    const group = (g, lead) => {
+      const units = ["千", "百", "十", ""];
+      const s4 = g.padStart(4, "0");
+      let out = "", zero = false;
+      for (let k = 0; k < 4; k += 1) {
+        const d = Number(s4[k]);
+        if (d === 0) { if (out) zero = true; continue; }
+        if (zero) { out += "零"; zero = false; }
+        let w = DIG[d];
+        if (d === 2 && (k === 0 || k === 1)) w = "兩";
+        if (d === 1 && k === 2 && !out && lead) w = "";
+        out += w + units[k];
+      }
+      return out;
+    };
+    if (/^0+$/.test(n)) return "零";
+    const big = ["", "萬", "億", "兆"];
+    const groups = [];
+    for (let e = n.length; e > 0; e -= 4) groups.unshift(n.slice(Math.max(0, e - 4), e));
+    let res = "", needZero = false;
+    groups.forEach((g, idx) => {
+      const unit = big[groups.length - 1 - idx];
+      if (/^0+$/.test(g)) { needZero = res !== ""; return; }
+      if (res && (needZero || g[0] === "0")) res += "零";
+      let w = group(g, idx === 0);
+      if (unit && w === "二") w = "兩";
+      res += w + unit;
+      needZero = false;
+    });
+    return res;
+  }
+  function numToZh(m) {
+    const DIG = "零一二三四五六七八九";
+    const [ip, dp] = String(m).split(".");
+    let out = intToZh(ip);
+    if (dp !== undefined) out += "點" + dp.split("").map((d) => DIG[d]).join("");
+    return out;
+  }
   function mathToSpeech(text) {
     let t = String(text || "").replace(/[０-９．＋－＝％／：＜＞]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
     t = t.replace(/[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/g, (c) => UNI_FRAC[c]);
@@ -340,6 +408,8 @@
       .replace(/(等於|是)\s*[?？]/g, "$1多少")
       .replace(/(\d+)\s*²/g, "$1的平方").replace(/(\d+)\s*³/g, "$1的立方");
     t = t.replace(/(^|[^\d.第])2\s*(?=(?:個|隻|本|支|枝|張|條|顆|位|名|人|元|塊|台|輛|杯|碗|瓶|包|盒|把|件|次|天|週|倍|朵|根|片|頁|堂|組|袋|盒|公|小時|分鐘|點|歲|層|排|列|條))/g, "$1兩");
+    // 其餘阿拉伯數字一律轉成台灣唸法：3.14 → 三點一四，105 → 一百零五，200 → 兩百。
+    t = t.replace(/\d+(?:\.\d+)?/g, (m) => numToZh(m));
     return t;
   }
 
@@ -433,6 +503,26 @@
       z.tabIndex = -1;
       placeZone(z, r);
       z.addEventListener("click", () => readZone(r, z));
+      if (REVEAL_ONLY && data.readIcons) {
+        const icon = document.createElement("button");
+        icon.type = "button";
+        icon.className = "read-icon";
+        icon.textContent = "🔊";
+        icon.title = "朗讀這一題";
+        icon.setAttribute("aria-label", "朗讀：" + String(r.text || "").slice(0, 40));
+        icon.addEventListener("click", (ev) => { ev.stopPropagation(); readZone(r, z); });
+        const rx = Number(r.x) || 0, ry = Number(r.y) || 0, rw = Number(r.w) || 0, rh = Number(r.h) || 0;
+        if (r.icon === "inside") {
+          icon.style.left = "calc(" + ((rx + rw) * 100) + "% - var(--read-icon))";
+          icon.style.top = "calc(" + ((ry + rh) * 100) + "% - var(--read-icon))";
+        } else {
+          icon.style.left = "calc(" + (Math.min(1, rx + rw) * 100) + "% + 2px)";
+          icon.style.top = (ry * 100) + "%";
+        }
+        readLayer.appendChild(z);
+        readLayer.appendChild(icon);
+        return;
+      }
       readLayer.appendChild(z);
     });
   }
@@ -807,6 +897,7 @@
         const visible = Boolean(state.visible[answer.id]);
         zone.classList.add(visible ? "answer-visible" : "answer-hidden");
         if (answer.kind === "note") zone.classList.add("note-zone");
+        if (answer.work) zone.classList.add("work-zone");
         zone.dataset.visible = String(visible);
         zone.setAttribute("aria-label", answer.label || "答案位置");
         zone.setAttribute("aria-pressed", String(visible));
@@ -1000,8 +1091,8 @@
   /* ---------- 書寫 ---------- */
 
   function toNormalizedPoint(event) {
-    const rect = canvas.getBoundingClientRect();
-    return { x: clamp((event.clientX - rect.left) / rect.width, 0, 1), y: clamp((event.clientY - rect.top) / rect.height, 0, 1) };
+    const rect = stage.getBoundingClientRect();
+    return { x: clamp((event.clientX - rect.left) / rect.width, -4, 5), y: clamp((event.clientY - rect.top) / rect.height, -4, 5) };
   }
 
   function renderStrokes() {
@@ -1009,15 +1100,24 @@
     if (!rect.width || !rect.height) return;
     const ratio = window.devicePixelRatio || 1;
     const context = canvas.getContext("2d");
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.clearRect(0, 0, rect.width, rect.height);
-    pageStates[currentPage].strokes.forEach((stroke) => drawStroke(context, stroke, rect.width, rect.height));
+    const sr = stage.getBoundingClientRect();
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.setTransform(ratio, 0, 0, ratio, (sr.left - rect.left) * ratio, (sr.top - rect.top) * ratio);
+    drawAllStrokes(context, pageStates[currentPage].strokes, sr.width, sr.height);
+  }
+
+  function drawAllStrokes(context, strokes, width, height) {
+    strokes.filter((s) => s.tool === "highlighter").forEach((s) => drawStroke(context, s, width, height));
+    strokes.filter((s) => s.tool !== "highlighter").forEach((s) => drawStroke(context, s, width, height));
   }
 
   function drawStroke(context, stroke, width, height) {
     if (!stroke.points || !stroke.points.length) return;
     context.save();
-    context.globalAlpha = stroke.tool === "highlighter" ? 0.28 : 0.92;
+    const isHi = stroke.tool === "highlighter";
+    context.globalAlpha = isHi ? 0.31 : 1;
+    if (isHi) context.globalCompositeOperation = "multiply";
     context.strokeStyle = stroke.color || "#c51f2d";
     context.fillStyle = stroke.color || "#c51f2d";
     context.lineWidth = Math.max(1, Number(stroke.size || 4) * width / 1000);
@@ -1070,41 +1170,81 @@
     }
     drawSession = null;
     renderStrokes();
+    refreshControls();
     saveState();
+  }
+
+  function pageAspect() { const p = getPage(); return (Number(p.height) || 842) / (Number(p.width) || 595); }
+
+  // 補點：兩點距離太遠時中間補點，畫線更順、橡皮擦也能只擦掉一段。
+  function appendPoint(points, to) {
+    const from = points[points.length - 1];
+    if (!from) { points.push(to); return; }
+    const k = pageAspect();
+    const d = Math.hypot(to.x - from.x, (to.y - from.y) * k);
+    const n = Math.max(1, Math.ceil(d / 0.0025));
+    for (let i = 1; i <= n; i += 1) points.push({ x: from.x + (to.x - from.x) * i / n, y: from.y + (to.y - from.y) * i / n });
+  }
+
+  // 橡皮擦：只擦掉碰到的那一段，筆畫其餘部分保留。
+  function eraseAt(point) {
+    const state = pageStates[currentPage];
+    const k = pageAspect();
+    const result = [];
+    let changed = false;
+    state.strokes.forEach((stroke) => {
+      const r = (eraserSize / 2 + Number(stroke.size || 4) / 2) / 1000;
+      let part = [];
+      let hit = false;
+      (stroke.points || []).forEach((q) => {
+        if (Math.hypot(point.x - q.x, (point.y - q.y) * k) < r) { hit = true; if (part.length > 1) result.push(Object.assign({}, stroke, { points: part })); part = []; }
+        else part.push(q);
+      });
+      if (!hit) { result.push(stroke); return; }
+      changed = true;
+      if (part.length > 1) result.push(Object.assign({}, stroke, { points: part }));
+    });
+    if (changed) state.strokes = result;
+    return changed;
+  }
+
+  function eraseMove(point) {
+    const last = drawSession.lastErase;
+    if (last) {
+      const n = Math.max(1, Math.ceil(Math.hypot(point.x - last.x, (point.y - last.y) * pageAspect()) / 0.003));
+      for (let i = 1; i <= n; i += 1) if (eraseAt({ x: last.x + (point.x - last.x) * i / n, y: last.y + (point.y - last.y) * i / n })) drawSession.changed = true;
+    } else if (eraseAt(point)) drawSession.changed = true;
+    drawSession.lastErase = point;
   }
 
   function beginPointer(event) {
     if (!["pen", "highlighter", "eraser"].includes(tool)) return;
+    if (drawSession || event.button > 0) return;
     event.preventDefault();
     canvas.setPointerCapture(event.pointerId);
     const point = toNormalizedPoint(event);
     const state = pageStates[currentPage];
     if (tool === "eraser") {
-      drawSession = { kind: "erase", before: clone(state.strokes), changed: false };
-      const radius = Math.max(0.006, penSize / 1000);
-      const filtered = state.strokes.filter((stroke) => !strokeHit(stroke, point, radius));
-      drawSession.changed = filtered.length !== state.strokes.length;
-      state.strokes = filtered;
+      drawSession = { kind: "erase", before: clone(state.strokes), changed: false, lastErase: null, pointerId: event.pointerId };
+      eraseMove(point);
     } else {
-      drawSession = { kind: "draw", before: clone(state.strokes), points: [point] };
+      drawSession = { kind: "draw", before: clone(state.strokes), points: [point], pointerId: event.pointerId };
+      state.strokes = drawSession.before.concat([currentStroke(drawSession.points)]);
     }
     renderStrokes();
   }
 
   function movePointer(event) {
-    if (!drawSession) return;
+    if (!drawSession || event.pointerId !== drawSession.pointerId) return;
     event.preventDefault();
-    const point = toNormalizedPoint(event);
+    const samples = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
+    (samples.length ? samples : [event]).forEach((sample) => {
+      const point = toNormalizedPoint(sample);
+      if (drawSession.kind === "draw") appendPoint(drawSession.points, point);
+      else eraseMove(point);
+    });
     const state = pageStates[currentPage];
-    if (drawSession.kind === "draw") {
-      drawSession.points.push(point);
-      state.strokes = drawSession.before.concat([currentStroke(drawSession.points)]);
-    } else {
-      const radius = Math.max(0.006, penSize / 1000);
-      const filtered = state.strokes.filter((stroke) => !strokeHit(stroke, point, radius));
-      drawSession.changed = drawSession.changed || filtered.length !== state.strokes.length;
-      state.strokes = filtered;
-    }
+    if (drawSession.kind === "draw") state.strokes = drawSession.before.concat([currentStroke(drawSession.points)]);
     renderStrokes();
   }
 
@@ -1113,7 +1253,7 @@
     if (!state.undo.length) return;
     state.redo.push(clone(state.strokes));
     state.strokes = state.undo.pop();
-    renderStrokes(); saveState();
+    renderStrokes(); refreshControls(); saveState();
   }
 
   function redo() {
@@ -1121,7 +1261,7 @@
     if (!state.redo.length) return;
     state.undo.push(clone(state.strokes));
     state.strokes = state.redo.pop();
-    renderStrokes(); saveState();
+    renderStrokes(); refreshControls(); saveState();
   }
 
   function clearPageInk() {
@@ -1130,11 +1270,11 @@
     state.undo.push(clone(state.strokes));
     state.redo = [];
     state.strokes = [];
-    renderStrokes(); saveState();
+    renderStrokes(); refreshControls(); saveState();
     showToast("本頁筆跡已清除，可按復原恢復。", 3000);
   }
 
-  /* ---------- 便利貼計算紙：每頁可以貼很多張，可拖曳、縮放、縮小，內容會保存 ---------- */
+  /* ---------- 便利貼：每頁可以貼很多張，可拖曳、縮放、縮小，內容會保存 ---------- */
 
   const noteLayer = $("noteLayer");
   let noteState = {}; // { 頁碼: [ { id, color, grid, mini, rect, strokes, undo } ] }
@@ -1189,12 +1329,12 @@
   function buildNote(note) {
     const el = document.createElement("section");
     el.className = "sticky-note c" + (note.color || 0) + (note.grid !== false ? " grid" : "") + (note.mini ? " mini" : "");
-    el.setAttribute("aria-label", "便利貼計算紙");
+    el.setAttribute("aria-label", "便利貼");
     const r = note.rect;
     el.style.left = clamp(r.left, 0, Math.max(0, window.innerWidth - 120)) + "px";
     el.style.top = clamp(r.top, 0, Math.max(0, window.innerHeight - 60)) + "px";
     el.style.width = r.width + "px"; el.style.height = r.height + "px";
-    el.innerHTML = '<header class="pad-head" title="按住這裡可以移動"><span class="pad-title">📝 計算紙</span>' +
+    el.innerHTML = '<header class="pad-head" title="按住這裡可以移動"><span class="pad-title">📝 便利貼</span>' +
       '<button type="button" data-act="up" title="疊在上面（往上移一層）">⬆</button><button type="button" data-act="down" title="壓到下面（往下移一層）">⬇</button>' +
       '<button type="button" data-act="mini" title="縮小／展開">' + (note.mini ? "▢" : "—") + '</button><button type="button" data-act="close" title="撕掉這張">✖</button>' +
       '<span class="pad-tools"><button type="button" data-act="pen" class="active" title="寫">✏️</button><button type="button" data-act="eraser" title="擦">🧽</button>' +
@@ -1202,7 +1342,7 @@
       '<button type="button" data-act="color" title="選顏色">🎨</button><button type="button" data-act="clear" title="全部擦掉">🗑</button></span></header>' +
       '<div class="note-palette" hidden><span>紙</span>' + NOTE_COLORS.map((c, i) => '<button type="button" class="pal-dot" data-paper="' + i + '" style="background:' + c + '" title="紙的顏色"></button>').join("") +
       '<span>筆</span>' + INK_COLORS.map((c) => '<button type="button" class="pal-dot" data-ink="' + c + '" style="background:' + c + '" title="筆的顏色"></button>').join("") + '</div>' +
-      '<canvas class="pad-canvas" aria-label="計算紙書寫區"></canvas><span class="pad-resize" title="拖曳調整大小"></span>';
+      '<canvas class="pad-canvas" aria-label="便利貼書寫區"></canvas><span class="pad-resize" title="拖曳調整大小"></span>';
     const canvasEl = el.querySelector("canvas");
     let noteTool = "pen", session = null;
     note.undo = note.undo || [];
@@ -1220,7 +1360,6 @@
       else if (act === "mini") { note.mini = !note.mini; el.classList.toggle("mini", note.mini); b.textContent = note.mini ? "▢" : "—"; if (!note.mini) window.requestAnimationFrame(draw); saveNotes(); }
       else if (act === "up" || act === "down") moveLayer(note, act === "up" ? 1 : -1);
       else if (act === "close") {
-        if (note.strokes.length && !window.confirm("要撕掉這張便利貼嗎？上面寫的會不見。")) return;
         noteState[currentPage] = pageNotes().filter((x) => x !== note); el.remove(); saveNotes();
       }
     });
@@ -1310,6 +1449,7 @@
     viewport.scrollTop = 0;
     viewport.scrollLeft = 0;
     renderNotes();
+    refreshControls();
   }
 
   /* ---------- 作答紀錄 ---------- */
@@ -1369,7 +1509,7 @@
     const w = 1200, h = Math.round(1200 * p.height / p.width);
     const c = document.createElement("canvas"); c.width = w; c.height = h;
     const ctx = c.getContext("2d");
-    st.strokes.forEach((s) => drawStroke(ctx, s, w, h));
+    drawAllStrokes(ctx, st.strokes, w, h);
     return c.toDataURL("image/png");
   }
 
@@ -1480,15 +1620,31 @@
     else showToast("這個瀏覽器不支援全螢幕，可按 F11。", 3000);
   }
 
+  let inkPopClosed = false;
   function refreshControls() {
-    $("penSize").value = String(penSize);
-    $("highlighterSize").value = String(highlighterSize);
-    $("penSizeValue").textContent = penSize + " px";
-    $("highlighterSizeValue").textContent = highlighterSize + " px";
-    document.querySelectorAll("[data-color]").forEach((button) => {
-      const activeColor = button.dataset.palette === "highlighter" ? highlighterColor : penColor;
-      button.classList.toggle("selected", button.dataset.color === activeColor);
-    });
+    const pop = $("inkPop");
+    if (!pop) return;
+    const inkTool = ["pen", "highlighter", "eraser"].includes(tool);
+    pop.hidden = !inkTool || inkPopClosed;
+    const pos = toolPanel.dataset.position || "right";
+    pop.classList.toggle("pos-left", pos === "left");
+    pop.classList.toggle("pos-top", pos === "top");
+    pop.classList.toggle("pos-bottom", pos === "bottom");
+    if (!inkTool) return;
+    $("inkPopTitle").textContent = tool === "highlighter" ? "🖍️ 螢光筆" : tool === "eraser" ? "🧽 橡皮擦（只擦筆跡）" : "✏️ 畫筆";
+    $("inkSwatches").hidden = tool === "eraser";
+    const size = $("inkSize");
+    size.min = tool === "pen" ? "1" : "5";
+    size.max = tool === "eraser" ? "48" : tool === "highlighter" ? "38" : "14";
+    size.value = String(tool === "highlighter" ? highlighterSize : tool === "eraser" ? eraserSize : penSize);
+    $("inkSizeValue").textContent = size.value;
+    const active = tool === "highlighter" ? highlighterColor : penColor;
+    document.querySelectorAll("[data-ink-color]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.inkColor === active)));
+    const st = pageStates[currentPage];
+    $("popUndo").disabled = !st.undo.length;
+    $("popRedo").disabled = !st.redo.length;
+    $("popClear").disabled = !st.strokes.length;
+    $("popClear").textContent = tool === "eraser" ? "🗑 整頁清除" : "🗑 清除";
   }
 
   function handleKeydown(event) {
@@ -1544,6 +1700,8 @@
     $("modeLabel").textContent = mode === "teacher" ? "老師講解模式" : "學生作答";
     $("fitZoom").classList.toggle("active", zoomMode === "fit");
     $("widthZoom").classList.toggle("active", zoomMode === "width");
+    $("topFit").setAttribute("aria-pressed", String(zoomMode === "fit"));
+    $("topWidth").setAttribute("aria-pressed", String(zoomMode === "width"));
     $("prevPage").addEventListener("click", () => goToPage(currentPage - 1));
     $("nextPage").addEventListener("click", () => goToPage(currentPage + 1));
     pageInput.addEventListener("change", () => goToPage(Number(pageInput.value) - 1));
@@ -1558,8 +1716,12 @@
     $("printRecord").addEventListener("click", printRecord);
     $("clearRecord").addEventListener("click", () => { if (window.confirm("確定要清除全部作答紀錄嗎？")) { records = []; safeStorageSet(storageKey + ":records", "[]"); openRecord(); } });
     $("readPage").addEventListener("click", readWholePage);
+    $("readToggle").addEventListener("click", () => setReadOn(!readOn));
     $("stopRead").addEventListener("click", stopSpeaking);
     $("fitZoom").addEventListener("click", () => setZoomMode("fit"));
+    $("topFit").addEventListener("click", () => setZoomMode("fit"));
+    $("topWidth").addEventListener("click", () => setZoomMode("width"));
+    if (REVEAL_ONLY) app.classList.add("reveal-only");
     $("widthZoom").addEventListener("click", () => setZoomMode("width"));
     $("zoomIn").addEventListener("click", () => changeZoom(1));
     $("zoomOut").addEventListener("click", () => changeZoom(-1));
@@ -1587,16 +1749,26 @@
     if (synth) { fillVoices(); pickVoice(); if (synth.addEventListener) synth.addEventListener("voiceschanged", fillVoices); else synth.onvoiceschanged = fillVoices; }
     document.querySelectorAll("[data-tool]").forEach((button) => button.addEventListener("click", () => setTool(button.dataset.tool)));
     document.querySelectorAll("[data-toolbar-position]").forEach((button) => button.addEventListener("click", () => setToolbarPosition(button.dataset.toolbarPosition)));
-    document.querySelectorAll("[data-color]").forEach((button) => button.addEventListener("click", () => {
-      if (button.dataset.palette === "highlighter") highlighterColor = button.dataset.color; else penColor = button.dataset.color;
+    document.querySelectorAll("[data-ink-color]").forEach((button) => button.addEventListener("click", () => {
+      if (tool === "highlighter") highlighterColor = button.dataset.inkColor; else penColor = button.dataset.inkColor;
       refreshControls(); saveState();
     }));
-    $("penSize").addEventListener("input", (event) => { penSize = Number(event.target.value); refreshControls(); saveState(); });
-    $("highlighterSize").addEventListener("input", (event) => { highlighterSize = Number(event.target.value); refreshControls(); saveState(); });
+    $("inkSize").addEventListener("input", (event) => {
+      const v = Number(event.target.value);
+      if (tool === "highlighter") highlighterSize = v; else if (tool === "eraser") eraserSize = v; else penSize = v;
+      $("inkSizeValue").textContent = String(v); saveState();
+    });
+    $("inkPopClose").addEventListener("click", () => { inkPopClosed = true; refreshControls(); });
+    $("popUndo").addEventListener("click", undo);
+    $("popRedo").addEventListener("click", redo);
+    $("popClear").addEventListener("click", clearPageInk);
     $("undoInk").addEventListener("click", undo);
     $("redoInk").addEventListener("click", redo);
     $("clearInk").addEventListener("click", clearPageInk);
     canvas.addEventListener("pointerdown", beginPointer);
+    canvas.addEventListener("wheel", (ev) => { ev.preventDefault(); viewport.scrollBy({ left: ev.deltaX, top: ev.deltaY }); }, { passive: false });
+    viewport.addEventListener("scroll", () => renderStrokes(), { passive: true });
+    if (REVEAL_ONLY) document.body.classList.add("reveal-only");
     canvas.addEventListener("pointermove", movePointer);
     canvas.addEventListener("pointerup", finishDrawing);
     canvas.addEventListener("pointercancel", finishDrawing);

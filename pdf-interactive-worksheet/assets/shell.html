@@ -20,6 +20,7 @@ __FONT_LINK__
       </div>
       <div class="nav-group" aria-label="報讀">
         <button id="readPage" type="button" class="read-btn" title="朗讀這一頁">🔊 唸給我聽</button>
+        <button id="readToggle" type="button" class="read-toggle" aria-pressed="false" title="開啟後，點題目文字就會唸出來">🔇 報讀：關</button>
         <button id="stopRead" type="button" class="read-btn" title="停止朗讀" hidden>⏹ 停止</button>
       </div>
       <div class="nav-group student-only" aria-label="作答">
@@ -28,6 +29,10 @@ __FONT_LINK__
       <div class="nav-group teacher-only" aria-label="答案">
         <button id="showAll" type="button" title="顯示這一頁全部答案">👀 顯示答案</button>
         <button id="hideAll" type="button" title="隱藏這一頁全部答案">🙈 隱藏答案</button>
+      </div>
+      <div class="nav-group" aria-label="版面">
+        <button id="topFit" type="button" aria-pressed="false" title="完整顯示一整頁">📄 整頁</button>
+        <button id="topWidth" type="button" aria-pressed="false" title="放大到頁寬">↔ 頁寬</button>
       </div>
       <div class="nav-group" aria-label="大小">
         <button id="zoomOut" type="button" title="字變小" aria-label="縮小">A−</button>
@@ -47,13 +52,14 @@ __FONT_LINK__
           <button id="printBtn" type="button">🖨 列印</button>
           <div class="menu-title teacher-only">老師工具</div>
           <button id="hintToggle" type="button" class="teacher-only">▭ 顯示答案位置</button>
-          <div class="menu-title">模式</div>
+          <div class="menu-title student-only">模式</div>
           <button id="modeStudent" type="button" class="mode-btn">✏️ 學生作答</button>
           <button id="modeTeacher" type="button" class="mode-btn">👩‍🏫 老師講解</button>
         </div>
       </div>
 __LOGO_HTML__    </header>
     <div class="main-layout">
+      <div id="inkPop" class="ink-pop" hidden role="group" aria-label="筆的顏色與粗細"><div class="ink-pop-head"><div class="ink-pop-title" id="inkPopTitle">畫筆</div><button id="inkPopClose" type="button" class="ink-pop-close" aria-label="關閉面板" title="關閉面板（筆還可以繼續用）">✕</button></div><div class="ink-swatches" id="inkSwatches"><button type="button" class="ink-swatch" data-ink-color="#b53332" style="--sw:#b53332" aria-label="紅色" title="紅色"></button><button type="button" class="ink-swatch" data-ink-color="#246bb2" style="--sw:#246bb2" aria-label="藍色" title="藍色"></button><button type="button" class="ink-swatch" data-ink-color="#168461" style="--sw:#168461" aria-label="綠色" title="綠色"></button><button type="button" class="ink-swatch" data-ink-color="#353c45" style="--sw:#353c45" aria-label="黑色" title="黑色"></button><button type="button" class="ink-swatch" data-ink-color="#efa920" style="--sw:#efa920" aria-label="黃色" title="黃色"></button><button type="button" class="ink-swatch" data-ink-color="#9756b6" style="--sw:#9756b6" aria-label="紫色" title="紫色"></button></div><label class="ink-size"><span>粗細</span><input id="inkSize" type="range" min="1" max="12" value="4" aria-label="粗細"><output id="inkSizeValue">4</output></label><div class="ink-actions"><button id="popUndo" type="button" title="復原（Ctrl＋Z）">↶ 復原</button><button id="popRedo" type="button" title="重做（Ctrl＋Shift＋Z）">↷ 重做</button><button id="popClear" type="button" title="清除本頁筆跡（可復原）">🗑 清除</button></div></div>
       <aside id="toolPanel" class="tool-panel" data-position="right" aria-expanded="false" aria-label="工具">
         <div class="tool-head rail">
           <button data-tool="v" type="button" class="rail-btn" aria-pressed="true" title="作答（V）"><span class="ri">👆</span><span class="tool-v-name">作答</span></button>
@@ -61,18 +67,13 @@ __LOGO_HTML__    </header>
           <button data-tool="pen" type="button" class="rail-btn" aria-pressed="false" title="畫筆（P）"><span class="ri">✏️</span>畫筆</button>
           <button data-tool="highlighter" type="button" class="rail-btn" aria-pressed="false" title="螢光筆（H）"><span class="ri">🖍️</span>螢光筆</button>
           <button data-tool="eraser" type="button" class="rail-btn" aria-pressed="false" title="橡皮擦（E）"><span class="ri">🧽</span>擦掉</button>
-          <button id="padBtn" type="button" class="rail-btn" aria-pressed="false" title="貼一張便利貼計算紙（C）"><span class="ri">📝</span>便利貼</button>
+          <button id="padBtn" type="button" class="rail-btn" aria-pressed="false" title="貼一張便利貼（C）"><span class="ri">📝</span>便利貼</button>
           <button id="undoInk" type="button" class="rail-btn" title="復原（Ctrl＋Z）"><span class="ri">↶</span>復原</button>
           <button id="toolToggle" type="button" class="rail-btn tool-toggle" aria-expanded="false" title="設定（T）"><span class="ri">⚙️</span>設定</button>
           <span id="toolStatus" class="sr-only" aria-live="polite">作答</span>
           <button id="answerMode" type="button" hidden>點答案</button>
         </div>
         <div class="tool-extra">
-          <section class="tool-section">
-            <div class="tool-section-title">顏色與粗細</div>
-            <div class="tool-row"><span class="tool-label">畫筆</span><button class="color-dot selected" data-color="#c51f2d" data-palette="pen" style="background:#c51f2d" title="畫筆紅色"></button><button class="color-dot" data-color="#276ef1" data-palette="pen" style="background:#276ef1" title="畫筆藍色"></button><button class="color-dot" data-color="#16803c" data-palette="pen" style="background:#16803c" title="畫筆綠色"></button><button class="color-dot" data-color="#202124" data-palette="pen" style="background:#202124" title="畫筆黑色"></button><input id="penSize" class="size-input" type="range" min="2" max="14" value="4" aria-label="畫筆粗細"><span id="penSizeValue" class="tool-label">4 px</span></div>
-            <div class="tool-row"><span class="tool-label">螢光筆</span><button class="color-dot selected" data-color="#f6c945" data-palette="highlighter" style="background:#f6c945" title="螢光筆黃色"></button><button class="color-dot" data-color="#69b7ff" data-palette="highlighter" style="background:#69b7ff" title="螢光筆藍色"></button><button class="color-dot" data-color="#8ee07a" data-palette="highlighter" style="background:#8ee07a" title="螢光筆綠色"></button><input id="highlighterSize" class="size-input" type="range" min="8" max="40" value="18" aria-label="螢光筆粗細"><span id="highlighterSizeValue" class="tool-label">18 px</span></div>
-          </section>
           <section class="tool-section">
             <div class="tool-section-title">筆跡</div>
             <div class="tool-row"><button id="redoInk" type="button" title="Ctrl／⌘＋Shift＋Z：重做">↷ 重做</button><button id="clearInk" type="button" title="清除這一頁的筆跡">🗑 清除這頁筆跡</button></div>
@@ -82,11 +83,11 @@ __LOGO_HTML__    </header>
             <div class="tool-row"><label class="tool-label" for="voiceStyle">語音風格</label><select id="voiceStyle"><option value="normal">一般</option><option value="gentle">溫和慢讀</option><option value="lively">活潑</option><option value="clear">清楚逐字</option></select></div>
             <div class="tool-row"><label class="tool-label" for="rateInput">語速</label><input id="rateInput" class="size-input" type="range" min="0.5" max="1.4" step="0.1" value="0.9"><span id="rateValue" class="tool-label">0.9</span></div>
             <div class="tool-row"><label class="tool-label" for="voiceSel">聲音</label><select id="voiceSel"><option value="">自動（中文）</option></select></div>
-            <div class="tool-row"><label><input id="readOnTap" type="checkbox" checked> 學生作答時點題目就朗讀</label></div>
+            <div class="tool-row student-only"><label><input id="readOnTap" type="checkbox" checked> 學生作答時點題目就朗讀</label></div>
           </section>
           <section class="tool-section">
-            <div class="tool-section-title">顯示</div>
-            <div class="tool-row"><button id="fontBtn" type="button" title="切換字型">字型：芫荽</button><button id="answerSize" type="button" title="作答文字大小">作答字：中</button></div>
+            <div class="tool-section-title display-row">顯示</div>
+            <div class="tool-row display-row"><button id="fontBtn" type="button" title="切換字型">字型：芫荽</button><button id="answerSize" type="button" title="作答文字大小">作答字：中</button></div>
           </section>
           <section class="tool-section">
             <div class="tool-section-title">工具列位置</div>
@@ -111,7 +112,7 @@ __LOGO_HTML__    </header>
         <details class="help">
           <summary>❓ 怎麼使用</summary>
           <div class="help-grid">
-            <div><b>✏️ 學生</b><br>1. 按「🔊 唸給我聽」聽題目，也可以點題目只聽一題。<br>2. 在框框裡寫答案：打字、點詞語，或點選項畫圈。<br>3. 寫完按「✔ 對答案」。綠色是答對，橘色再想想，改好再按一次。<br>4. 要畫線，用右邊的「✏️ 畫筆」；要算算看，按「📝 便利貼」貼一張計算紙，可以貼很多張、到處移動；🎨 換顏色，⬆⬇ 調整誰在上面。</div>
+            <div><b>✏️ 學生</b><br>1. 按「🔊 唸給我聽」聽題目，也可以點題目只聽一題。<br>2. 在框框裡寫答案：打字、點詞語，或點選項畫圈。<br>3. 寫完按「✔ 對答案」。綠色是答對，橘色再想想，改好再按一次。<br>4. 要畫線，用右邊的「✏️ 畫筆」；要算算看，按「📝 便利貼」貼一張便利貼，可以貼很多張、到處移動；🎨 換顏色，⬆⬇ 調整誰在上面。</div>
             <div><b>👩‍🏫 老師</b><br>「☰ 更多 → 老師講解」切換模式，點答案位置顯示答案；畫筆收合後仍可使用。<br>答案框沒對準：「⚙️ 設定 → 校正位置」拖曳調整，再按「下載新版」。<br>快捷鍵：V 作答、S 點讀、C 便利貼、P 畫筆、H 螢光筆、E 橡皮擦、T 設定、←／→ 翻頁、Ctrl＋Z 復原。</div>
           </div>
           <div class="help-note">版本 __VERSION__。作答、筆跡與紀錄只存在這台裝置的瀏覽器，不會上傳。</div>
